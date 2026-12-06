@@ -1,0 +1,11 @@
+{
+  "intelephense.environment.phpVersion": "8.6.0",
+  "intelephense.files.exclude": ["**/.git/**", "**/node_modules/**", "**/storage/**"],
+  "files.associations": { "*.php": "php" },
+  "files.exclude": { ".phpunit.cache": true },
+  "search.exclude": { "vendor": true, "storage": true },
+  "editor.formatOnSave": false,
+  "[php]": { "editor.defaultFormatter": "bmewburn.vscode-intelephense-client" },
+  "phpunit.phpunit": "vendor/bin/phpunit",
+  "phpunit.args": ["--configuration", "phpunit.xml"]
+}

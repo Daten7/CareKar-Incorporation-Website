@@ -1,0 +1,261 @@
+<?php
+
+declare(strict_types=1);
+
+namespace CareKar\Services;
+
+use CareKar\Repositories\BookingRepository;
+use CareKar\Repositories\VehicleRepository;
+use CareKar\Support\Validator;
+use DateTimeImmutable;
+
+/**
+ * Booking rules: opening hours, holidays, slot capacity, lead time and validation.
+ */
+final class BookingService
+{
+    private const REF_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
+
+    /**
+     * @param array<string, mixed> $site       config/site.php
+     * @param int                  $capacity   cars per time slot
+     * @param int                  $daysAhead  how far ahead customers may book
+     */
+    public function __construct(
+        private BookingRepository $bookings,
+        private VehicleRepository $vehicles,
+        private array $site,
+        private int $capacity,
+        private int $daysAhead,
+    ) {
+    }
+
+    /** @return array<string, array<string, mixed>> slug => service */
+    public function services(): array
+    {
+        $out = [];
+        foreach ($this->site['services'] as $service) {
+            $out[$service['slug']] = $service;
+        }
+
+        return $out;
+    }
+
+    public function serviceName(string $slug): string
+    {
+        return $this->services()[$slug]['name'] ?? ucfirst(str_replace('-', ' ', $slug));
+    }
+
+    public function earliestDate(): DateTimeImmutable
+    {
+        return now()->modify('+1 day')->setTime(0, 0);
+    }
+
+    public function latestDate(): DateTimeImmutable
+    {
+        return now()->modify("+{$this->daysAhead} days")->setTime(0, 0);
+    }
+
+    public function isClosed(DateTimeImmutable $date): bool
+    {
+        $day = (int) $date->format('N');
+
+        return ($this->site['hours'][$day] ?? null) === null
+            || in_array($date->format('m-d'), $this->site['closed_yearly'] ?? [], true)
+            || in_array($date->format('Y-m-d'), $this->site['closed_dates'] ?? [], true);
+    }
+
+    /** @return list<string> slot start times ("HH:MM") for the given date; empty when closed */
+    public function slotTimes(DateTimeImmutable $date): array
+    {
+        if ($this->isClosed($date)) {
+            return [];
+        }
+        [$open, $close] = $this->site['hours'][(int) $date->format('N')];
+        $step = (int) ($this->site['slot_minutes'] ?? 60);
+        $lastStart = $this->minutes($close) - (int) ($this->site['last_slot_before_close'] ?? 60);
+
+        $times = [];
+        for ($m = $this->minutes($open); $m <= $lastStart; $m += $step) {
+            $times[] = sprintf('%02d:%02d', intdiv($m, 60), $m % 60);
+        }
+
+        return $times;
+    }
+
+    /** @return list<string> every time that can appear on any open day (used for the no-JS select) */
+    public function allSlotTimes(): array
+    {
+        $times = [];
+        foreach ($this->site['hours'] as $hours) {
+            if ($hours === null) {
+                continue;
+            }
+            $step = (int) ($this->site['slot_minutes'] ?? 60);
+            $lastStart = $this->minutes($hours[1]) - (int) ($this->site['last_slot_before_close'] ?? 60);
+            for ($m = $this->minutes($hours[0]); $m <= $lastStart; $m += $step) {
+                $times[] = sprintf('%02d:%02d', intdiv($m, 60), $m % 60);
+            }
+        }
+        $times = array_values(array_unique($times));
+        sort($times);
+
+        return $times;
+    }
+
+    /**
+     * Availability for a date, for the booking form.
+     *
+     * @return array{date: string, closed: bool, reason: ?string, slots: list<array{time: string, remaining: int, available: bool}>}
+     */
+    public function availability(string $date): array
+    {
+        if (!Validator::isDate($date)) {
+            return ['date' => $date, 'closed' => true, 'reason' => 'Invalid date.', 'slots' => []];
+        }
+        $day = new DateTimeImmutable($date);
+        $reason = $this->dateProblem($day);
+        if ($reason !== null) {
+            return ['date' => $date, 'closed' => true, 'reason' => $reason, 'slots' => []];
+        }
+
+        $counts = $this->bookings->slotCounts($date);
+        $slots = [];
+        foreach ($this->slotTimes($day) as $time) {
+            $remaining = max(0, $this->capacity - ($counts[$time] ?? 0));
+            $slots[] = ['time' => $time, 'remaining' => $remaining, 'available' => $remaining > 0];
+        }
+
+        return ['date' => $date, 'closed' => false, 'reason' => null, 'slots' => $slots];
+    }
+
+    /** Why a date cannot be booked, or null if it can. */
+    public function dateProblem(DateTimeImmutable $day): ?string
+    {
+        if ($day < $this->earliestDate()) {
+            return 'Please choose a date from tomorrow onwards.';
+        }
+        if ($day > $this->latestDate()) {
+            return "Bookings open up to {$this->daysAhead} days ahead.";
+        }
+        if ($this->isClosed($day)) {
+            return 'The workshop is closed on that day. Please pick another date.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Validate booking input. When $userId is given and a saved vehicle is chosen, the vehicle
+     * fields are taken from that (owned) vehicle.
+     *
+     * @param array<string, string> $input
+     * @return array{errors: array<string, string>, data: array<string, mixed>}
+     */
+    public function validate(array $input, ?int $userId = null): array
+    {
+        $vehicle = null;
+        if ($userId !== null && ($input['vehicle_id'] ?? '') !== '') {
+            $vehicle = $this->vehicles->findForUser((int) $input['vehicle_id'], $userId);
+            if ($vehicle !== null) {
+                $input['vehicle_make'] = (string) $vehicle['make'];
+                $input['vehicle_model'] = (string) $vehicle['model'];
+                $input['vehicle_year'] = (string) ($vehicle['year'] ?? '');
+                $input['plate'] = (string) $vehicle['plate'];
+                if (($input['mileage'] ?? '') === '' && $vehicle['mileage'] !== null) {
+                    $input['mileage'] = (string) $vehicle['mileage'];
+                }
+            }
+        }
+
+        $maxYear = (int) now()->format('Y') + 1;
+        $validator = Validator::make($input, [
+            'name' => 'required|max:120',
+            'email' => 'required|email|max:190',
+            'phone' => 'required|phone',
+            'vehicle_make' => 'required|max:60',
+            'vehicle_model' => 'required|max:60',
+            'vehicle_year' => "between:1960,{$maxYear}",
+            'plate' => 'required|plate',
+            'mileage' => 'between:0,2000000',
+            'service' => 'required|in:' . implode(',', array_keys($this->services())),
+            'booking_date' => 'required|date',
+            'booking_time' => 'required|time',
+            'notes' => 'max:1000',
+        ], [
+            'vehicle_make' => 'Make', 'vehicle_model' => 'Model', 'vehicle_year' => 'Year',
+            'plate' => 'Number plate', 'booking_date' => 'Date', 'booking_time' => 'Time', 'service' => 'service',
+        ]);
+
+        $date = $input['booking_date'] ?? '';
+        $time = $input['booking_time'] ?? '';
+        if (!isset($validator->errors()['booking_date']) && Validator::isDate($date)) {
+            $day = new DateTimeImmutable($date);
+            $problem = $this->dateProblem($day);
+            if ($problem !== null) {
+                $validator->addError('booking_date', $problem);
+            } elseif (!isset($validator->errors()['booking_time'])) {
+                if (!in_array($time, $this->slotTimes($day), true)) {
+                    $validator->addError('booking_time', 'That time is outside our opening hours for the chosen day.');
+                } elseif (($this->bookings->slotCounts($date)[$time] ?? 0) >= $this->capacity) {
+                    $validator->addError('booking_time', 'That slot has just been filled. Please choose another time.');
+                }
+            }
+        }
+
+        $data = [
+            'user_id' => $userId,
+            'vehicle_id' => $vehicle['id'] ?? null,
+            'name' => $input['name'] ?? '',
+            'email' => strtolower($input['email'] ?? ''),
+            'phone' => $input['phone'] ?? '',
+            'vehicle_make' => $input['vehicle_make'] ?? '',
+            'vehicle_model' => $input['vehicle_model'] ?? '',
+            'vehicle_year' => ($input['vehicle_year'] ?? '') === '' ? null : (int) $input['vehicle_year'],
+            'plate' => strtoupper($input['plate'] ?? ''),
+            'mileage' => ($input['mileage'] ?? '') === '' ? null : (int) $input['mileage'],
+            'service' => $input['service'] ?? '',
+            'booking_date' => $date,
+            'booking_time' => $time,
+            'notes' => ($input['notes'] ?? '') === '' ? null : $input['notes'],
+            'status' => 'pending',
+        ];
+
+        return ['errors' => $validator->errors(), 'data' => $data];
+    }
+
+    /** @param array<string, mixed> $data validated data from validate() @return array<string, mixed> the stored booking */
+    public function create(array $data): array
+    {
+        $data['reference'] = $this->newReference();
+        $id = $this->bookings->create($data);
+
+        return $this->bookings->find($id) ?? $data;
+    }
+
+    public function newReference(): string
+    {
+        do {
+            $ref = 'CK-';
+            for ($i = 0; $i < 6; $i++) {
+                $ref .= self::REF_ALPHABET[random_int(0, strlen(self::REF_ALPHABET) - 1)];
+            }
+        } while ($this->bookings->referenceExists($ref));
+
+        return $ref;
+    }
+
+    /** Customers may cancel their own pending/confirmed bookings up to the day before. @param array<string, mixed> $booking */
+    public function canCustomerCancel(array $booking): bool
+    {
+        return in_array($booking['status'], ['pending', 'confirmed'], true)
+            && (string) $booking['booking_date'] > now()->format('Y-m-d');
+    }
+
+    private function minutes(string $hhmm): int
+    {
+        [$h, $m] = array_map('intval', explode(':', $hhmm));
+
+        return $h * 60 + $m;
+    }
+}

@@ -1,0 +1,32 @@
+# Override: run CareKar on MariaDB instead of SQLite.
+#   docker compose -f compose.yaml -f compose.mysql.yaml up --build
+
+services:
+  app:
+    environment:
+      DB_CONNECTION: mysql
+      DB_HOST: mariadb
+      DB_PORT: "3306"
+      DB_DATABASE: carekar
+      DB_USERNAME: carekar
+      DB_PASSWORD: carekar-local-only
+    depends_on:
+      mariadb:
+        condition: service_healthy
+
+  mariadb:
+    image: mariadb:11.8
+    environment:
+      MARIADB_DATABASE: carekar
+      MARIADB_USER: carekar
+      MARIADB_PASSWORD: carekar-local-only
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - carekar-mariadb:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  carekar-mariadb:
