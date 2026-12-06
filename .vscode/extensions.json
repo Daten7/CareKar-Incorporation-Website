@@ -1,0 +1,10 @@
+{
+  "recommendations": [
+    "bmewburn.vscode-intelephense-client",
+    "editorconfig.editorconfig",
+    "recca0120.vscode-phpunit",
+    "qwtel.sqlite-viewer",
+    "ms-azuretools.vscode-containers",
+    "github.vscode-github-actions"
+  ]
+}

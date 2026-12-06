@@ -1,0 +1,22 @@
+# Dependencies
+/vendor/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data
+/storage/database/*
+!/storage/database/.gitkeep
+/storage/logs/*
+!/storage/logs/.gitkeep
+/storage/sessions/*
+!/storage/sessions/.gitkeep
+
+# Tooling
+/.phpunit.cache/
+/coverage/
+.DS_Store
+Thumbs.db
+*.log

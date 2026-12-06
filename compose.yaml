@@ -1,0 +1,37 @@
+# Local stack: the app (SQLite) + Mailpit to catch outgoing email.
+#   docker compose up --build              → app  http://localhost:8080
+#                                            mail http://localhost:8025
+# Use MariaDB instead of SQLite:
+#   docker compose -f compose.yaml -f compose.mysql.yaml up --build
+
+services:
+  app:
+    build: .
+    ports:
+      - "8080:80"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_URL: http://localhost:8080
+      LOG_CHANNEL: stderr
+      MAILER_DSN: smtp://mailpit:1025
+      DB_CONNECTION: sqlite
+      DB_DATABASE: storage/database/carekar.sqlite
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+    volumes:
+      - carekar-storage:/var/www/html/storage
+    depends_on:
+      - mailpit
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.34
+    ports:
+      - "8025:8025"
+    restart: unless-stopped
+
+volumes:
+  carekar-storage:

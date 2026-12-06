@@ -1,0 +1,165 @@
+<?php
+/**
+ * @var array<string, array> $services
+ * @var list<array> $vehicles
+ * @var array|null $user
+ * @var list<string> $times
+ */
+$title = 'Book a service';
+$description = 'Book car servicing or repairs at CareKar in Accra. Choose your service, date and time online and get instant confirmation.';
+$heading = 'Book a service';
+$eyebrow = 'Online booking';
+$intro = 'Takes about two minutes. We’ll email your booking reference straight away and confirm your slot within working hours.';
+require __DIR__ . '/../partials/page-head.php';
+
+$isCustomer = $user && $user['role'] === 'customer';
+$serviceValue = old('service', array_key_exists($selectedService, $services) ? $selectedService : '');
+$vehicleValue = old('vehicle_id', $selectedVehicle);
+?>
+<section class="section">
+    <div class="container booking-layout">
+        <form class="card form" id="booking-form" method="post" action="/book" novalidate data-booking-form>
+            <?= csrf_field() ?><?= honeypot() ?>
+
+            <fieldset>
+                <legend><span class="legend-num">1</span> Service</legend>
+                <div class="service-picker" role="radiogroup" aria-label="Service">
+                    <?php foreach ($services as $slug => $s): ?>
+                        <label class="service-option">
+                            <input type="radio" name="service" value="<?= e($slug) ?>" <?= $serviceValue === $slug ? 'checked' : '' ?> required>
+                            <span class="service-option__box">
+                                <?= icon($s['icon']) ?>
+                                <span><strong><?= e($s['name']) ?></strong><small><?= e($s['duration']) ?></small></span>
+                            </span>
+                        </label>
+                    <?php endforeach; ?>
+                </div>
+                <?= field_error('service') ?>
+            </fieldset>
+
+            <fieldset>
+                <legend><span class="legend-num">2</span> Date &amp; time</legend>
+                <div class="field-row">
+                    <div class="field">
+                        <label for="booking_date">Date</label>
+                        <input id="booking_date" name="booking_date" type="date" min="<?= e($minDate) ?>" max="<?= e($maxDate) ?>" value="<?= e(old('booking_date')) ?>" required<?= invalid_attr('booking_date') ?> data-slot-date>
+                        <?= field_error('booking_date') ?>
+                    </div>
+                    <div class="field">
+                        <label for="booking_time">Time</label>
+                        <select id="booking_time" name="booking_time" required<?= invalid_attr('booking_time') ?> data-slot-time>
+                            <option value="">Choose a time</option>
+                            <?php foreach ($times as $t): ?>
+                                <option value="<?= e($t) ?>" <?= old('booking_time') === $t ? 'selected' : '' ?>><?= e($t) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <?= field_error('booking_time') ?>
+                    </div>
+                </div>
+                <p class="hint" data-slot-status aria-live="polite">Open Mon–Fri 8:00–18:00 and Sat 9:00–14:00. Pick a date to see available times.</p>
+            </fieldset>
+
+            <fieldset>
+                <legend><span class="legend-num">3</span> Your car</legend>
+                <?php if ($isCustomer && $vehicles !== []): ?>
+                    <div class="field">
+                        <label for="vehicle_id">Choose from your garage</label>
+                        <select id="vehicle_id" name="vehicle_id" data-vehicle-select>
+                            <option value="">Another car (enter details below)</option>
+                            <?php foreach ($vehicles as $v): ?>
+                                <option value="<?= e($v['id']) ?>" <?= (string) $vehicleValue === (string) $v['id'] ? 'selected' : '' ?>>
+                                    <?= e(trim($v['year'] . ' ' . $v['make'] . ' ' . $v['model'])) ?> (<?= e($v['plate']) ?>)
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <p class="hint">Saved cars fill in automatically, and the visit is added to that car’s service history.</p>
+                    </div>
+                <?php endif; ?>
+                <div data-vehicle-fields>
+                    <div class="field-row">
+                        <div class="field">
+                            <label for="vehicle_make">Make</label>
+                            <input id="vehicle_make" name="vehicle_make" value="<?= e(old('vehicle_make')) ?>" placeholder="e.g. Toyota" maxlength="60" autocomplete="off" required<?= invalid_attr('vehicle_make') ?>>
+                            <?= field_error('vehicle_make') ?>
+                        </div>
+                        <div class="field">
+                            <label for="vehicle_model">Model</label>
+                            <input id="vehicle_model" name="vehicle_model" value="<?= e(old('vehicle_model')) ?>" placeholder="e.g. Corolla" maxlength="60" autocomplete="off" required<?= invalid_attr('vehicle_model') ?>>
+                            <?= field_error('vehicle_model') ?>
+                        </div>
+                    </div>
+                    <div class="field-row field-row--3">
+                        <div class="field">
+                            <label for="vehicle_year">Year <span class="optional">(optional)</span></label>
+                            <input id="vehicle_year" name="vehicle_year" type="number" inputmode="numeric" min="1960" max="<?= e((int) now()->format('Y') + 1) ?>" value="<?= e(old('vehicle_year')) ?>"<?= invalid_attr('vehicle_year') ?>>
+                            <?= field_error('vehicle_year') ?>
+                        </div>
+                        <div class="field">
+                            <label for="plate">Number plate</label>
+                            <input id="plate" name="plate" value="<?= e(old('plate')) ?>" placeholder="GR 1234-22" maxlength="15" autocomplete="off" class="uppercase" required<?= invalid_attr('plate') ?>>
+                            <?= field_error('plate') ?>
+                        </div>
+                        <div class="field">
+                            <label for="mileage">Mileage (km) <span class="optional">(optional)</span></label>
+                            <input id="mileage" name="mileage" type="number" inputmode="numeric" min="0" max="2000000" value="<?= e(old('mileage')) ?>"<?= invalid_attr('mileage') ?>>
+                            <?= field_error('mileage') ?>
+                        </div>
+                    </div>
+                </div>
+            </fieldset>
+
+            <fieldset>
+                <legend><span class="legend-num">4</span> Your details</legend>
+                <div class="field">
+                    <label for="name">Full name</label>
+                    <input id="name" name="name" value="<?= e(old('name', $user['name'] ?? '')) ?>" autocomplete="name" maxlength="120" required<?= invalid_attr('name') ?>>
+                    <?= field_error('name') ?>
+                </div>
+                <div class="field-row">
+                    <div class="field">
+                        <label for="email">Email</label>
+                        <input id="email" name="email" type="email" value="<?= e(old('email', $user['email'] ?? '')) ?>" autocomplete="email" maxlength="190" required<?= invalid_attr('email') ?>>
+                        <?= field_error('email') ?>
+                    </div>
+                    <div class="field">
+                        <label for="phone">Phone / WhatsApp</label>
+                        <input id="phone" name="phone" type="tel" value="<?= e(old('phone', $user['phone'] ?? '')) ?>" autocomplete="tel" placeholder="024 000 0000" maxlength="20" required<?= invalid_attr('phone') ?>>
+                        <?= field_error('phone') ?>
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="notes">What’s going on with the car? <span class="optional">(optional)</span></label>
+                    <textarea id="notes" name="notes" rows="4" maxlength="1000" placeholder="e.g. Squeaking when braking, check-engine light came on last week…"<?= invalid_attr('notes') ?>><?= e(old('notes')) ?></textarea>
+                    <?= field_error('notes') ?>
+                </div>
+            </fieldset>
+
+            <button class="btn btn--primary btn--lg btn--block" type="submit">Confirm booking <?= icon('arrow-right') ?></button>
+            <p class="hint center">By booking you agree to our <a href="/privacy">privacy notice</a>. No payment is taken online.</p>
+        </form>
+
+        <aside class="booking-aside">
+            <div class="card">
+                <h2 class="h4">What happens next</h2>
+                <ol class="mini-steps">
+                    <li>You get an email with your booking reference.</li>
+                    <li>We confirm your slot (usually within 2 working hours).</li>
+                    <li>Drop your car off; we inspect it and send a written quote.</li>
+                    <li>We email you as soon as it’s ready.</li>
+                </ol>
+            </div>
+            <?php if (!$user): ?>
+                <div class="card card--accent">
+                    <h2 class="h4">Have an account?</h2>
+                    <p>Sign in to use your saved cars and track this booking in your garage.</p>
+                    <a class="btn btn--ghost btn--block" href="/login"><?= icon('log-in') ?> Sign in</a>
+                </div>
+            <?php endif; ?>
+            <div class="card">
+                <h2 class="h4">Prefer to talk?</h2>
+                <p><a href="tel:<?= e($site['business']['phone_href']) ?>"><?= icon('phone') ?> <?= e($site['business']['phone']) ?></a></p>
+                <p><a href="https://wa.me/<?= e($site['business']['whatsapp']) ?>" rel="noopener" target="_blank"><?= icon('message') ?> WhatsApp us</a></p>
+            </div>
+        </aside>
+    </div>
+</section>
