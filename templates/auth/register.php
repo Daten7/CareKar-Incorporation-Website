@@ -46,6 +46,15 @@ $noindex = true;
                 <input id="password_confirmation" name="password_confirmation" type="password" autocomplete="new-password" required<?= invalid_attr('password_confirmation') ?>>
                 <?= field_error('password_confirmation') ?>
             </div>
+            <div class="collection-notice">
+                <p>We use your name, email and phone to run your account, your bookings and your car’s maintenance plan. Phone is optional.
+                    You can download or delete your data from Settings at any time. See our <a href="/privacy">privacy notice</a> and <a href="/terms">terms</a>.</p>
+                <label class="checkbox checkbox--consent">
+                    <input type="checkbox" name="accept_terms" value="1" required <?= old('accept_terms') === '1' ? 'checked' : '' ?><?= invalid_attr('accept_terms') ?>>
+                    <span>I have read the privacy notice and agree to the terms. I am 18 or older, or I have my parent’s or guardian’s permission.</span>
+                </label>
+                <?= field_error('accept_terms') ?>
+            </div>
             <button class="btn btn--primary btn--block" type="submit">Create account</button>
             <p class="hint center">Already registered? <a href="/login">Sign in</a></p>
         </form>

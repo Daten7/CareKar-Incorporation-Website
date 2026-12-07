@@ -57,7 +57,7 @@ $user = current_user();
 <div class="topbar">
     <div class="container topbar__inner">
         <span><?= icon('map-pin') ?> <?= e($biz['address']['street']) ?>, <?= e($biz['address']['city']) ?></span>
-        <span class="topbar__hours"><?= icon('clock') ?> Mon–Fri 8:00–18:00 · Sat 9:00–14:00</span>
+        <span class="topbar__hours"><?= icon('clock') ?> <?= e(hours_summary($site['hours'])) ?></span>
         <a href="tel:<?= e($biz['phone_href']) ?>"><?= icon('phone') ?> <?= e($biz['phone']) ?></a>
     </div>
 </div>

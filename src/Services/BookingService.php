@@ -10,7 +10,8 @@ use CareKar\Support\Validator;
 use DateTimeImmutable;
 
 /**
- * Booking rules: opening hours, holidays, slot capacity, lead time and validation.
+ * Booking rules: opening hours, public holidays and closures (HolidayCalendar), slot capacity,
+ * lead time and validation.
  */
 final class BookingService
 {
@@ -27,7 +28,13 @@ final class BookingService
         private array $site,
         private int $capacity,
         private int $daysAhead,
+        private HolidayCalendar $calendar,
     ) {
+    }
+
+    public function calendar(): HolidayCalendar
+    {
+        return $this->calendar;
     }
 
     /** @return array<string, array<string, mixed>> slug => service */
@@ -58,11 +65,36 @@ final class BookingService
 
     public function isClosed(DateTimeImmutable $date): bool
     {
-        $day = (int) $date->format('N');
+        return $this->closedReason($date) !== null;
+    }
 
-        return ($this->site['hours'][$day] ?? null) === null
-            || in_array($date->format('m-d'), $this->site['closed_yearly'] ?? [], true)
-            || in_array($date->format('Y-m-d'), $this->site['closed_dates'] ?? [], true);
+    /** Why the workshop is closed on this date ("Christmas Day", "Sundays"), or null if open. */
+    public function closedReason(DateTimeImmutable $date): ?string
+    {
+        if (($this->site['hours'][(int) $date->format('N')] ?? null) === null) {
+            return $date->format('l') . 's'; // regular weekly closing day, e.g. "Sundays"
+        }
+
+        return $this->calendar->closedReason($date);
+    }
+
+    /**
+     * Holidays and closures within the booking window that fall on normal opening days, for
+     * the booking page ("We're closed on…").
+     *
+     * @return list<array{date: string, name: string}>
+     */
+    public function upcomingClosures(): array
+    {
+        $out = [];
+        foreach ($this->calendar->between($this->earliestDate(), $this->latestDate()) as $item) {
+            $day = new DateTimeImmutable($item['date']);
+            if ($item['closed'] && ($this->site['hours'][(int) $day->format('N')] ?? null) !== null) {
+                $out[] = ['date' => $item['date'], 'name' => $item['name']];
+            }
+        }
+
+        return $out;
     }
 
     /** @return list<string> slot start times ("HH:MM") for the given date; empty when closed */
@@ -138,8 +170,11 @@ final class BookingService
         if ($day > $this->latestDate()) {
             return "Bookings open up to {$this->daysAhead} days ahead.";
         }
-        if ($this->isClosed($day)) {
-            return 'The workshop is closed on that day. Please pick another date.';
+        $reason = $this->closedReason($day);
+        if ($reason !== null) {
+            return ($this->site['hours'][(int) $day->format('N')] ?? null) === null
+                ? "We're closed on {$reason}. Please pick another date."
+                : "We're closed on " . $day->format('D j M') . " ({$reason}). Please pick another date.";
         }
 
         return null;
@@ -187,6 +222,12 @@ final class BookingService
             'plate' => 'Number plate', 'booking_date' => 'Date', 'booking_time' => 'Time', 'service' => 'service',
         ]);
 
+        // The booking notice (Act 843 s.23, s.27(2)) and terms must be accepted, and the person
+        // confirms they are an adult or have a parent's or guardian's permission (s.37).
+        if (($input['accept_terms'] ?? '') !== '1') {
+            $validator->addError('accept_terms', 'Please confirm you have read the privacy notice and agree to the booking terms.');
+        }
+
         $date = $input['booking_date'] ?? '';
         $time = $input['booking_time'] ?? '';
         if (!isset($validator->errors()['booking_date']) && Validator::isDate($date)) {
@@ -219,6 +260,7 @@ final class BookingService
             'booking_time' => $time,
             'notes' => ($input['notes'] ?? '') === '' ? null : $input['notes'],
             'status' => 'pending',
+            'terms_accepted_at' => now_string(),
         ];
 
         return ['errors' => $validator->errors(), 'data' => $data];

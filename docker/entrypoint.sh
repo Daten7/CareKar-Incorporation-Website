@@ -21,4 +21,8 @@ if [ -n "$ADMIN_EMAIL" ] && [ -n "$ADMIN_PASSWORD" ]; then
     su -s /bin/sh www-data -c "php bin/seed.php"
 fi
 
+# Personal-data retention clean-up (also runs once a day from the app). A failure here must not
+# stop the website from starting.
+su -s /bin/sh www-data -c "php bin/retention.php" || echo "Retention clean-up failed; it will retry later." >&2
+
 exec "$@"

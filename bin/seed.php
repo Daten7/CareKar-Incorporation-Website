@@ -67,17 +67,18 @@ $vehicles->create($customerId, ['make' => 'Hyundai', 'model' => 'Tucson', 'year'
 
 // 4. Bookings on real open days -----------------------------------------------------
 $service = $app->booking();
+// Weekdays only, so the demo times (9:00–15:00) fit the opening hours.
 $openDay = static function (int $offset) use ($service): string {
     $day = now()->setTime(0, 0)->modify(($offset >= 0 ? '+' : '') . $offset . ' days');
     $step = $offset >= 0 ? '+1 day' : '-1 day';
-    while ($service->isClosed($day)) {
+    while ($service->isClosed($day) || (int) $day->format('N') >= 6) {
         $day = $day->modify($step);
     }
 
     return $day->format('Y-m-d');
 };
 $today = now()->format('Y-m-d');
-$todayOpen = !$service->isClosed(now()->setTime(0, 0));
+$todayOpen = !$service->isClosed(now()->setTime(0, 0)) && (int) now()->format('N') < 6;
 
 $bookings = $app->bookings();
 $make = static function (array $b) use ($bookings, $service): void {
@@ -95,7 +96,7 @@ $guests = [
 ];
 $plan = [
     // [guest index, day offset, time, status, technician]
-    [0, 0, '08:00', 'in_progress', $techId], [1, 0, '10:00', 'confirmed', $tech2Id], [2, 0, '13:00', 'pending', null],
+    [0, 0, '09:00', 'in_progress', $techId], [1, 0, '10:00', 'confirmed', $tech2Id], [2, 0, '13:00', 'pending', null],
     [3, 1, '09:00', 'confirmed', null], [4, 2, '11:00', 'pending', null], [2, -5, '14:00', 'completed', $techId],
     [3, -12, '10:00', 'cancelled', null],
 ];
@@ -104,7 +105,7 @@ foreach ($plan as [$g, $offset, $time, $status, $tech]) {
     $date = $offset === 0 ? ($todayOpen ? $today : $openDay(1)) : $openDay($offset);
     $make(['name' => $name, 'email' => $email, 'phone' => $phone, 'vehicle_make' => $mk, 'vehicle_model' => $model,
         'vehicle_year' => $year, 'plate' => $plate, 'service' => $svc, 'booking_date' => $date, 'booking_time' => $time,
-        'notes' => $notes, 'status' => $status]);
+        'notes' => $notes, 'status' => $status, 'terms_accepted_at' => now_string()]);
     $id = (int) $db->lastInsertId();
     $bookings->update($id, ['technician_id' => $tech, 'work_notes' => $status === 'completed' ? 'Replaced oil and filter (5W-30). Topped up coolant. Front pads at 40%.' : null]);
 }
@@ -115,7 +116,7 @@ foreach ([[-210, 'completed', 'full-service', 'Full service. Replaced air filter
     $make(['user_id' => $customerId, 'vehicle_id' => $corolla, 'name' => $customer['name'], 'email' => $customer['email'],
         'phone' => $customer['phone'], 'vehicle_make' => 'Toyota', 'vehicle_model' => 'Corolla', 'vehicle_year' => 2017,
         'plate' => 'GR 4821-19', 'mileage' => $status === 'completed' ? 68100 : 74300, 'service' => $svc,
-        'booking_date' => $openDay($offset), 'booking_time' => '09:00', 'status' => $status,
+        'booking_date' => $openDay($offset), 'booking_time' => '09:00', 'status' => $status, 'terms_accepted_at' => now_string(),
         'notes' => $status === 'confirmed' ? 'Rear brakes grinding a little.' : null]);
     if ($work) {
         $bookings->update((int) $db->lastInsertId(), ['work_notes' => $work, 'technician_id' => $techId]);
@@ -126,18 +127,22 @@ foreach ([[-210, 'completed', 'full-service', 'Full service. Replaced air filter
 $messages = $app->messages();
 $messages->create('Nana Kwame', 'nana@example.com', '024 999 8877', 'Quote request', "Hello, how much would a timing belt replacement be for a 2012 Toyota Camry?\nThanks.");
 $messages->create('Akosua B.', 'akosua@example.com', null, 'Feedback', 'Great service on my Hyundai last week. Very professional team!');
-$messages->subscribe('newsletter@example.com');
+$messages->subscribe('newsletter@example.com', 'demo data');
+$confirmed = $messages->findSubscriber('newsletter@example.com');
+if ($confirmed !== null) {
+    $messages->confirmSubscriber((int) $confirmed['id']);
+}
 
 $entries = $app->timeEntries();
 for ($i = 3; $i >= 1; $i--) {
     $day = $openDay(-$i);
     foreach ([$techId, $tech2Id] as $uid) {
         $db->prepare('INSERT INTO time_entries (user_id, clock_in, clock_out) VALUES (?, ?, ?)')
-            ->execute([$uid, "{$day} 07:5" . $i . ':00', "{$day} 17:0" . $i . ':00']);
+            ->execute([$uid, "{$day} 08:5" . $i . ':00', "{$day} 17:0" . $i . ':00']);
     }
 }
 if ($todayOpen) {
-    $db->prepare('INSERT INTO time_entries (user_id, clock_in) VALUES (?, ?)')->execute([$techId, "{$today} 07:55:00"]);
+    $db->prepare('INSERT INTO time_entries (user_id, clock_in) VALUES (?, ?)')->execute([$techId, "{$today} 08:55:00"]);
 }
 
 echo 'Demo data added. Sign in with:' . PHP_EOL

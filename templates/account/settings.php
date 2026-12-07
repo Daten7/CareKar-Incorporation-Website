@@ -53,5 +53,29 @@ require __DIR__ . '/../partials/portal-nav.php';
             <p class="hint">At least <?= e($minPassword) ?> characters.</p>
             <button class="btn btn--primary" type="submit">Change password</button>
         </form>
+
+        <div class="card" id="your-data">
+            <h2 class="h4"><?= icon('shield') ?> Your data</h2>
+            <p>Download a copy of everything we hold about you: your profile, cars, bookings, messages and newsletter sign-up, with what we use it for and who receives it.</p>
+            <a class="btn btn--ghost" href="/account/data/export"><?= icon('download') ?> Download my data (JSON)</a>
+            <p class="hint">To correct your email address or anything else you can’t edit here, use the <a href="/privacy#request">privacy request form</a>.
+                <a href="/privacy">Read our privacy notice</a>.</p>
+        </div>
+
+        <?php if ($user['role'] === 'customer'): ?>
+            <form class="card form form--danger" id="delete" method="post" action="/account/delete" novalidate
+                  data-confirm="Delete your account and personal data? This can't be undone.">
+                <?= csrf_field() ?>
+                <h2 class="h4"><?= icon('trash') ?> Delete my account</h2>
+                <p>This permanently deletes your account, your saved cars, your messages and your newsletter sign-up, and cancels upcoming bookings.
+                    Records of completed jobs are kept for tax purposes, but your name, contact details and number plate are removed from them.</p>
+                <div class="field">
+                    <label for="delete_password">Enter your password to confirm</label>
+                    <input id="delete_password" name="password" type="password" autocomplete="current-password" required<?= invalid_attr('delete_password') ?>>
+                    <?= field_error('delete_password') ?>
+                </div>
+                <button class="btn btn--ghost-danger" type="submit">Delete my account and data</button>
+            </form>
+        <?php endif; ?>
     </div>
 </section>

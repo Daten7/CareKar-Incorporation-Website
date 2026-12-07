@@ -9,7 +9,10 @@ use CareKar\Http\Response;
 use CareKar\Services\Auth;
 use CareKar\Support\Validator;
 
-/** Customer area: bookings, saved vehicles with maintenance plans, profile & password. */
+/**
+ * Customer area: bookings, saved vehicles with maintenance plans, profile & password, and the
+ * person's data rights: download a copy (Act 843 s.32/s.35) and delete the account (s.33).
+ */
 final class AccountController extends Controller
 {
     public function dashboard(Request $request): Response
@@ -139,6 +142,7 @@ final class AccountController extends Controller
             return $this->backWithErrors($request, $validator->errors(), '/account/settings');
         }
         $this->app->users()->updateProfile($this->userId(), $data['name'], $data['phone']);
+        $this->app->audit('account.profile_updated');
         $this->flash('success', 'Profile updated.');
 
         return $this->redirect('/account/settings');
@@ -167,9 +171,56 @@ final class AccountController extends Controller
 
         $this->app->users()->updatePassword((int) $user['id'], Auth::hash($data['password']));
         $this->app->session->regenerate();
+        $this->app->audit('account.password_changed');
         $this->flash('success', 'Password changed.');
 
         return $this->redirect('/account/settings');
+    }
+
+    /** Download everything we hold about the signed-in person, as JSON. */
+    public function exportData(Request $request): Response
+    {
+        $user = $this->user();
+        $data = $this->app->privacy()->export((string) $user['email']);
+        $this->app->audit('privacy.export', 'self');
+
+        return new Response(
+            (string) json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+            200,
+            [
+                'Content-Type' => 'application/json; charset=UTF-8',
+                'Content-Disposition' => 'attachment; filename="carekar-my-data-' . now()->format('Y-m-d') . '.json"',
+                'Cache-Control' => 'no-store',
+            ],
+        );
+    }
+
+    /**
+     * Delete the customer's account: cars, messages and newsletter sign-up are deleted, booking
+     * records keep only the job details (no name, contact details or plate). Requires the password.
+     */
+    public function deleteAccount(Request $request): Response
+    {
+        $user = $this->user();
+        if (!password_verify((string) ($request->post['password'] ?? ''), (string) $user['password_hash'])) {
+            return $this->backWithErrors($request, ['delete_password' => 'Your password is not correct.'], '/account/settings#delete', 'Your password is not correct.');
+        }
+
+        $result = $this->app->privacy()->erase((string) $user['email']);
+        foreach ($result['cancelled'] as $booking) {
+            $this->app->mailer()->send((string) $this->app->config->get('mail.notify'), "Booking cancelled (account deleted): {$booking['reference']}", 'booking-admin', [
+                'booking' => array_merge($booking, ['status' => 'cancelled']),
+                'serviceName' => $this->app->booking()->serviceName((string) $booking['service']),
+                'url' => $this->app->config->get('app.url') . '/admin/bookings/' . $booking['id'],
+            ]);
+        }
+        $this->app->audit('privacy.erase', 'self (account deleted)', [
+            'bookings_anonymised' => $result['bookings'], 'cancelled' => count($result['cancelled']), 'vehicles' => $result['vehicles'],
+        ], (int) $user['id']);
+        $this->app->auth()->logout(); // clears the session but keeps it open for the message below
+        $this->flash('success', 'Your account and personal data have been deleted.');
+
+        return $this->redirect('/');
     }
 
     /** @return array<string, string> */

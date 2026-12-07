@@ -19,3 +19,4 @@ Dockerfile
 compose*.yaml
 start.sh
 start.ps1
+storage/retention.json*

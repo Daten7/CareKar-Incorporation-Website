@@ -11,25 +11,47 @@ final class BookingServiceTest extends TestCase
 {
     public function testWeekdaySlotsFollowOpeningHours(): void
     {
-        $slots = $this->app->booking()->slotTimes(new DateTimeImmutable('2026-06-11')); // Thursday 08:00–18:00
+        $slots = $this->app->booking()->slotTimes(new DateTimeImmutable('2026-06-11')); // Thursday 09:00–17:00
 
-        self::assertSame('08:00', $slots[0]);
-        self::assertSame('16:00', end($slots)); // last slot 2h before closing
-        self::assertCount(9, $slots);
+        self::assertSame('09:00', $slots[0]);
+        self::assertSame('15:00', end($slots)); // last slot 2h before closing
+        self::assertCount(7, $slots);
     }
 
     public function testSaturdayHasShorterHoursAndSundayIsClosed(): void
     {
         $service = $this->app->booking();
 
-        self::assertSame(['09:00', '10:00', '11:00', '12:00'], $service->slotTimes(new DateTimeImmutable('2026-06-13')));
+        self::assertSame(['09:00', '10:00', '11:00'], $service->slotTimes(new DateTimeImmutable('2026-06-13'))); // Saturday 09:00–13:00
         self::assertSame([], $service->slotTimes(new DateTimeImmutable('2026-06-14')));
     }
 
     public function testPublicHolidaysAreClosed(): void
     {
         self::assertTrue($this->app->booking()->isClosed(new DateTimeImmutable('2026-07-01'))); // Republic Day
-        self::assertTrue($this->app->booking()->availability('2026-07-01')['closed']);
+        $availability = $this->app->booking()->availability('2026-07-01');
+        self::assertTrue($availability['closed']);
+        self::assertStringContainsString('Republic Day', (string) $availability['reason']);
+        self::assertStringContainsString('Sundays', (string) $this->app->booking()->dateProblem(new DateTimeImmutable('2026-06-14')));
+    }
+
+    public function testBookingNeedsTheTermsAndPrivacyNoticeAccepted(): void
+    {
+        $result = $this->app->booking()->validate($this->bookingInput(['accept_terms' => '']));
+        self::assertArrayHasKey('accept_terms', $result['errors']);
+
+        $ok = $this->app->booking()->validate($this->bookingInput());
+        self::assertSame('2026-06-10 10:00:00', $ok['data']['terms_accepted_at']);
+        $stored = $this->app->booking()->create($ok['data']);
+        self::assertSame('2026-06-10 10:00:00', $stored['terms_accepted_at']);
+    }
+
+    public function testUpcomingClosuresListsHolidaysOnOpeningDaysInTheBookingWindow(): void
+    {
+        $this->app->calendarOverrides()->set('2026-06-20', false, 'Staff training', null); // a Saturday
+        $closures = $this->app->booking()->upcomingClosures(); // window: 11 Jun – 10 Jul 2026
+
+        self::assertSame([['date' => '2026-06-20', 'name' => 'Staff training'], ['date' => '2026-07-01', 'name' => 'Republic Day']], $closures);
     }
 
     public function testValidBookingIsNormalisedAndStored(): void
@@ -67,7 +89,7 @@ final class BookingServiceTest extends TestCase
         $service->create($service->validate($this->bookingInput())['data']); // capacity is 2 in tests
 
         self::assertArrayHasKey('booking_time', $service->validate($this->bookingInput())['errors']);
-        self::assertFalse($service->availability('2026-06-11')['slots'][1]['available']);
+        self::assertFalse($service->availability('2026-06-11')['slots'][0]['available']); // 09:00
 
         $this->app->bookings()->update((int) $first['id'], ['status' => 'cancelled']);
         self::assertSame([], $service->validate($this->bookingInput())['errors']);

@@ -35,7 +35,7 @@
 
         <div id="newsletter">
             <h2 class="site-footer__title">Car-care tips</h2>
-            <p>Seasonal maintenance reminders and offers. No spam, unsubscribe any time.</p>
+            <p>Seasonal maintenance reminders and offers by email, only after you confirm the link we send you. Unsubscribe any time. <a href="/privacy#newsletter">How we use your email</a>.</p>
             <form method="post" action="/newsletter" class="newsletter">
                 <?= csrf_field() ?><?= honeypot() ?>
                 <label class="visually-hidden" for="newsletter_email">Email address</label>
@@ -44,8 +44,11 @@
             </form>
         </div>
     </div>
+    <?php $legal = $site['legal']; ?>
     <div class="container site-footer__bottom">
-        <p>&copy; <?= e(now()->format('Y')) ?> <?= e($biz['name']) ?>. All rights reserved.</p>
-        <p><a href="/privacy">Privacy</a> · <a href="/login">Staff sign-in</a></p>
+        <p>&copy; <?= e(now()->format('Y')) ?> <?= e($legal['entity']) ?><?= $legal['entity'] !== $biz['name'] ? ', trading as ' . e($biz['name']) : '' ?>.
+            <?php if ($legal['registration_number'] !== ''): ?>Reg. No. <?= e($legal['registration_number']) ?>.<?php endif; ?>
+            <?php if ($legal['dpc_registration'] !== ''): ?>Registered with the Data Protection Commission (<?= e($legal['dpc_registration']) ?>).<?php endif; ?></p>
+        <p><a href="/privacy">Privacy</a> · <a href="/privacy#rights">Your data rights</a> · <a href="/terms">Terms</a> · <a href="/login">Staff sign-in</a></p>
     </div>
 </footer>

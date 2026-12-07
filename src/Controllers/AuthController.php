@@ -26,12 +26,16 @@ final class AuthController extends Controller
             return $this->backWithErrors($request, ['email' => 'Enter your email and password.'], '/login', 'Enter your email and password.');
         }
 
-        $result = $this->app->auth()->attempt($email, $password, $request->ip((bool) $this->app->config->get('app.trust_proxy')));
+        $ip = $request->ip((bool) $this->app->config->get('app.trust_proxy'));
+        $result = $this->app->auth()->attempt($email, $password, $ip);
         if (!$result['ok']) {
-            $this->app->logger()->warning('Failed sign-in', ['ip' => $request->ip()]);
+            $this->app->logger()->warning('Failed sign-in', ['ip' => $ip]);
+            $this->app->audit('auth.login_failed', \CareKar\Support\Logger::maskEmail($email));
 
             return $this->backWithErrors($request, ['email' => (string) $result['error']], '/login', (string) $result['error']);
         }
+        $this->app->users()->touchLogin((int) $this->app->auth()->id());
+        $this->app->audit('auth.login');
 
         $intended = $this->app->session->pull('intended');
         $target = is_string($intended) && str_starts_with($intended, '/') && !str_starts_with($intended, '//') ? $intended : $this->app->auth()->homePath();
@@ -68,6 +72,12 @@ final class AuthController extends Controller
             'password_confirmation' => 'required|same:password',
         ], ['password_confirmation' => 'Password confirmation']);
 
+        // Privacy notice and terms (Act 843 s.27(2)), and adults only or with a parent's or
+        // guardian's permission (s.37: a child's data is special personal data).
+        if (($request->post['accept_terms'] ?? '') !== '1') {
+            $validator->addError('accept_terms', 'Please confirm you have read the privacy notice and agree to the terms.');
+        }
+
         if (!$validator->fails() && $this->app->users()->findByEmail($data['email']) !== null) {
             $validator->addError('email', 'An account with this email already exists. Try signing in.');
         }
@@ -75,9 +85,11 @@ final class AuthController extends Controller
             return $this->backWithErrors($request, $validator->errors(), '/register');
         }
 
-        $id = $this->app->users()->create($data['name'], $data['email'], $data['phone'], Auth::hash($data['password']));
+        $id = $this->app->users()->create($data['name'], $data['email'], $data['phone'], Auth::hash($data['password']), 'customer', now_string());
         $this->app->auth()->login($this->app->users()->find($id) ?? []);
+        $this->app->users()->touchLogin($id);
         $this->app->logger()->info('Customer registered', ['user_id' => $id]);
+        $this->app->audit('account.created', "user #{$id}", [], $id);
         $this->flash('success', 'Your account is ready. Add your car to get maintenance reminders.');
 
         return $this->redirect('/account');

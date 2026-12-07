@@ -11,6 +11,7 @@ Browser ──► public/index.php ──► App::handle(Request)
                                    ├─ legacy .html URL? → 301 redirect
                                    ├─ Router::match()   → 404 / 405
                                    ├─ start session (unless route is 'stateless')
+                                   ├─ daily retention clean-up, if due (RETENTION_AUTO)
                                    ├─ middleware: CSRF on POST · idle timeout · guest/auth/role
                                    ├─ Controller method → Response (HTML via View, JSON, CSV, redirect)
                                    ├─ exceptions → logged + friendly 500 page (details only if APP_DEBUG)
@@ -23,8 +24,10 @@ Browser ──► public/index.php ──► App::handle(Request)
   repository, then render or redirect.
   Each successful POST ends in a redirect (Post/Redirect/Get). Validation errors and old input are
   flashed into the session for one request.
-- **Services** (`src/Services`) hold the business rules: `BookingService` (opening hours, holidays,
-  slots, capacity, references), `MaintenancePlanner`, and `Auth`.
+- **Services** (`src/Services`) hold the business rules: `BookingService` (opening hours, slots,
+  capacity, consent, references), `HolidayCalendar` (Ghana public holidays plus staff overrides),
+  `PrivacyService` (export and erase a person's data), `RetentionService` (delete or de-identify
+  expired data), `ComplianceChecker` (go-live reminders), `MaintenancePlanner` and `Auth`.
 - **Repositories** (`src/Repositories`) are the only place with SQL. Every query uses prepared
   statements, and dates are computed in PHP so the same SQL runs on SQLite and MySQL.
 - **Views** (`templates/`) are plain PHP. A template can set `$title`, `$description`, `$noindex`,
@@ -40,30 +43,62 @@ users ──< vehicles
   │          └──< bookings >── users (technician_id)
   └──< bookings (user_id, null for guests)
 users ──< time_entries
-messages · subscribers · throttles
+users ──< audit_log (user_id, null for system actions)
+messages ──< privacy_requests (message_id)
+subscribers · calendar_overrides · throttles · schema_migrations
 ```
 
 | Table | Key columns |
 |---|---|
-| `users` | `role` ∈ customer/staff/admin, `password_hash` (Argon2id), `is_active` |
+| `users` | `role` ∈ customer/staff/admin, `password_hash` (Argon2id), `is_active`, `last_login_at`, `terms_accepted_at` |
 | `vehicles` | owner `user_id`, make, model, year, plate, mileage, last_service_date |
-| `bookings` | `reference` (CK-XXXXXX), contact + vehicle snapshot, `service` slug, date, time, `status` ∈ pending/confirmed/in_progress/completed/cancelled, `technician_id`, `work_notes` |
+| `bookings` | `reference` (CK-XXXXXX), contact + vehicle snapshot, `service` slug, date, time, `status` ∈ pending/confirmed/in_progress/completed/cancelled, `technician_id`, `work_notes`, `terms_accepted_at`, `anonymised_at` (set when personal details were removed) |
 | `time_entries` | `clock_in`, `clock_out` (NULL while on shift) |
 | `messages` | contact-form messages, `is_read` |
-| `subscribers` | newsletter emails (unique) |
+| `subscribers` | newsletter emails (unique), `token` (confirm/unsubscribe), `confirmed_at` (NULL until double opt-in), `consent_source` |
 | `throttles` | hashed rate-limit keys + timestamps |
+| `calendar_overrides` | `day` (unique), `is_open` (0 = extra closure, 1 = open on a holiday), `reason`, `created_by` |
+| `privacy_requests` | name, email, `type` ∈ access/correction/deletion/objection/marketing/other, `status` ∈ open/completed/refused, `received_at`, `due_at` (40 days, 21 for objections), `outcome` |
+| `audit_log` | `action` (e.g. `auth.login`, `privacy.erase`), `user_id`, `subject`, JSON `details`, truncated `ip` |
+| `schema_migrations` | which files in `database/migrations/` have been applied |
 
 Bookings keep a **copy** of the customer and vehicle details, so history stays correct even if
-a car is later edited or deleted. Schema files: `database/schema.sqlite.sql` and
-`database/schema.mysql.sql`. `php bin/migrate.php` is idempotent.
+a car is later edited or deleted. When a customer is erased, or the retention period ends, those
+details are blanked (`name = 'Removed'`) and the job record itself is kept for the tax-record period.
+
+### Schema and migrations
+
+`database/schema.sqlite.sql` / `schema.mysql.sql` create the base tables (`CREATE TABLE IF NOT
+EXISTS`). Later changes are **migrations** in `database/migrations/`, one PHP file each, named
+`YYYY_MM_DD_NNNNNN_description.php`, returning a function:
+
+```php
+return static function (PDO $db, string $driver): void {
+    // ALTER TABLE … / CREATE TABLE … (check $driver for SQLite vs MySQL differences)
+};
+```
+
+`php bin/migrate.php` (and the Docker entrypoint) runs the base schema, then every migration not
+yet listed in `schema_migrations`, in filename order. Use `Database::hasColumn()` to keep a
+migration safe to re-run.
 
 ## Booking rules (BookingService)
 
 - Bookings are allowed from **tomorrow** up to `BOOKING_DAYS_AHEAD` days.
-- Slots come from `config/site.php → hours`: one every `slot_minutes`, with the last slot
-  `last_slot_before_close` minutes before closing (weekdays 08:00–16:00, Saturdays 09:00–12:00).
-- The workshop is closed on Sundays, on `closed_yearly` (Ghana's fixed public holidays) and on
-  `closed_dates`.
+- Slots come from `config/site.php → hours`: one every `slot_minutes` (60), with the last slot
+  `last_slot_before_close` (120) minutes before closing. Weekdays (open 09:00–17:00) have slots
+  09:00–15:00; Saturdays (09:00–13:00) have 09:00–11:00.
+- The workshop is closed on Sundays and on any day `HolidayCalendar::closedReason()` returns a
+  reason for:
+  1. a **calendar override** from *Admin → Calendar* wins: closed (Eid, training) or open
+     (a holiday the government moved);
+  2. otherwise Ghana's **statutory holidays** from `config/site.php → holidays`: fixed dates,
+     Good Friday and Easter Monday (Easter by the Meeus/Jones/Butcher algorithm), Farmers' Day
+     (first Friday of December), and a Monday (or next free weekday) for a fixed holiday that
+     falls on a weekend.
+- Closed days in the booking window are listed on `/book`, and `/api/slots` returns the reason.
+- The customer must tick that they have read the privacy notice and accept the terms
+  (`accept_terms`); the time is stored in `terms_accepted_at`.
 - Each slot takes up to `BOOKING_SLOT_CAPACITY` cars. Pending, confirmed and in-progress
   bookings count; cancelled and completed ones don't.
 - When a signed-in customer picks a saved car, its details come from the database, and only if
@@ -71,6 +106,23 @@ a car is later edited or deleted. Schema files: `database/schema.sqlite.sql` and
 - Customers can cancel pending or confirmed bookings until the day before.
 - When a job is completed, the linked car's mileage (it never goes down) and last-service date
   are updated.
+
+## Data protection
+
+See [COMPLIANCE.md](COMPLIANCE.md) for the legal side. In the code:
+
+- `PrivacyService::export($email)` gathers the account, cars, bookings, messages, privacy
+  requests, newsletter sign-up (and timesheets for staff) with purposes and recipients. It is
+  used by *Download my data* and *Admin → Privacy → Export*.
+- `PrivacyService::erase($email)` runs in one transaction. It cancels upcoming bookings,
+  de-identifies all bookings, then deletes messages, the newsletter sign-up and the account (cars
+  cascade). Staff and admin accounts are refused.
+- `RetentionService::run()` applies `config/site.php → retention`, purges old dated log files,
+  checkpoints SQLite's WAL (with `secure_delete=ON`, deleted rows are zeroed), records an audit
+  entry and writes `storage/retention.json`. `runIfDue()` uses a lock file so only one request
+  runs it per day.
+- `App::audit()` writes to `audit_log` with the signed-in user and a truncated IP.
+- `Logger` masks emails and truncates IPs in context, and writes one file per day.
 
 ## Maintenance planner
 
@@ -99,9 +151,11 @@ Results are sorted most urgent first.
 
 | I want to… | Do this |
 |---|---|
-| Change phone, hours, services, team, FAQs | Edit `config/site.php` |
+| Change phone, hours, services, team, FAQs, legal details, retention periods | Edit `config/site.php` |
+| Close the workshop on a day / reopen a moved holiday | *Admin → Calendar* (no code) |
+| Add or change a statutory holiday | `config/site.php → holidays` (and update `tests/Unit/HolidayCalendarTest.php`) |
 | Add a service | Add an entry to `services` in `config/site.php` (pick an `icon` from the sprite and an `image` in `public/assets/img/`) |
 | Add a page | Add a route in `src/Routes.php`, a method in `PageController`, a template in `templates/pages/`, and a nav link in `templates/layouts/main.php` |
-| Add a database column | Add it to both schema files with an `ALTER TABLE` step (e.g. a new `bin/migrations` script), then update the repository |
+| Add a database column or table | Add a new file in `database/migrations/` (see above), then update the repository and, if it holds personal data, `PrivacyService::export()`/`erase()` and the retention rules |
 | Change email wording | Edit `templates/emails/*.php` |
 | Change colours | Edit the custom properties at the top of `app.css` |

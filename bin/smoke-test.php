@@ -6,7 +6,8 @@ declare(strict_types=1);
  * End-to-end smoke test. Starts the app on PHP's built-in server with a throw-away SQLite
  * database and walks through the key user flows over real HTTP:
  * public pages, booking, validation, CSRF, registration, garage, cancellation, admin, staff,
- * contact, newsletter, exports, access control and security headers.
+ * contact, newsletter (double opt-in), privacy requests, data export and account deletion,
+ * holidays, exports, access control and security headers.
  *
  * Usage: php bin/smoke-test.php          (exit code 0 = all checks passed)
  * MariaDB/MySQL: DB_CONNECTION=mysql DB_HOST=… DB_DATABASE=<empty db> … php bin/smoke-test.php
@@ -144,26 +145,46 @@ function check(string $label, bool $ok, string $detail = ''): void
     }
 }
 
-/** Next open weekday (Mon–Fri) at least two days ahead, avoiding holidays from config. */
-function nextOpenDate(int $minDays = 2): string
+/**
+ * Next weekday (Mon–Fri) at least two days ahead that the app itself says is open, so public
+ * holidays and closures set in Admin → Calendar are avoided.
+ */
+function nextOpenDate(Client $client, int $minDays = 2): string
 {
-    $site = require dirname(__DIR__) . '/config/site.php';
     $d = new DateTimeImmutable("+{$minDays} days", new DateTimeZone(getenv('APP_TIMEZONE') ?: 'Africa/Accra'));
-    while ((int) $d->format('N') > 5 || in_array($d->format('m-d'), $site['closed_yearly'], true) || in_array($d->format('Y-m-d'), $site['closed_dates'], true)) {
-        $d = $d->modify('+1 day');
+    for ($i = 0; $i < 30; $i++, $d = $d->modify('+1 day')) {
+        if ((int) $d->format('N') > 5) {
+            continue;
+        }
+        $slots = json_decode($client->get('/api/slots?date=' . $d->format('Y-m-d'))['body'], true);
+        if (($slots['closed'] ?? true) === false && in_array('09:00', array_column($slots['slots'] ?? [], 'time'), true)) {
+            return $d->format('Y-m-d');
+        }
     }
 
     return $d->format('Y-m-d');
 }
 
-echo "Smoke testing {$base} (" . ($useMysql ? 'mysql' : 'sqlite') . ")\n";
+/** Read a newsletter confirmation token straight from the database (the email isn't delivered). */
+function subscriberToken(string $root, array $env, string $email): string
+{
+    $code = 'require "vendor/autoload.php"; $app = require "bin/bootstrap.php"; echo $app->messages()->findSubscriber($argv[1])["token"] ?? "";';
+    $proc = proc_open([PHP_BINARY, '-r', $code, '--', $email], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, $env);
+    $out = trim((string) stream_get_contents($pipes[1]));
+    stream_get_contents($pipes[2]);
+    proc_close($proc);
+
+    return $out;
+}
+
+echo "Smoke testing {$base} (" . ($external !== '' ? 'external server' : ($useMysql ? 'mysql' : 'sqlite')) . ")\n";
 
 // ---------------------------------------------------------------- public pages
 echo "\nPublic pages\n";
 $guest = new Client($base, $tmp);
 foreach (['/' => 'Keep your car running', '/services' => 'Brake Repair', '/about' => 'The people working on your car',
     '/maintenance?km=48500' => 'Your plan at 48,500 km', '/contact' => 'Send a message', '/book' => 'Confirm booking',
-    '/privacy' => 'Privacy notice', '/login' => 'Sign in', '/register' => 'Create account'] as $path => $needle) {
+    '/privacy' => 'Privacy notice', '/terms' => 'Terms of service', '/login' => 'Sign in', '/register' => 'Create account'] as $path => $needle) {
     $r = $guest->get($path);
     check("GET {$path} → 200", $r['status'] === 200 && str_contains($r['body'], $needle), "status {$r['status']}");
 }
@@ -174,6 +195,11 @@ check('Legacy /booking.html → 301 /book', $r['status'] === 301 && $r['location
 $r = $guest->get('/health');
 check('/health → 200 ok', $r['status'] === 200 && json_decode($r['body'], true)['status'] === 'ok');
 check('robots.txt + sitemap.xml', $guest->get('/robots.txt')['status'] === 200 && str_contains($guest->get('/sitemap.xml')['body'], '<urlset'));
+$r = $guest->get('/.well-known/security.txt');
+check('security.txt (RFC 9116)', $r['status'] === 200 && str_contains($r['body'], 'Contact: mailto:') && str_contains($r['body'], 'Expires: '));
+$home = $guest->get('/')['body'];
+check('Opening hours 9:00–17:00 shown', str_contains($home, '9:00–17:00'));
+check('Map loads only after a click (no third-party request)', !str_contains($guest->get('/contact')['body'], '<iframe'));
 $r = (new Client($base, $tmp))->get('/'); // fresh client, so the session cookie is issued
 check('Security headers (CSP, nosniff, frame)', str_contains($r['headers']['content-security-policy'] ?? '', "default-src 'self'")
     && ($r['headers']['x-content-type-options'] ?? '') === 'nosniff' && ($r['headers']['x-frame-options'] ?? '') === 'DENY');
@@ -181,16 +207,21 @@ check('Session cookie is HttpOnly + SameSite', (bool) preg_match('/httponly/i', 
 
 // ---------------------------------------------------------------- booking
 echo "\nBooking\n";
-$date = nextOpenDate();
+$date = nextOpenDate($guest);
 $slots = json_decode($guest->get("/api/slots?date={$date}")['body'], true);
-check("Slots API lists times for {$date}", ($slots['closed'] ?? true) === false && count($slots['slots']) > 0);
+$times = array_column($slots['slots'] ?? [], 'time');
+check("Slots API lists 09:00–15:00 for {$date}", ($slots['closed'] ?? true) === false && ($times[0] ?? '') === '09:00' && end($times) === '15:00', implode(',', $times));
 $sunday = (new DateTimeImmutable('next sunday'))->format('Y-m-d');
 check('Slots API reports Sunday closed', json_decode($guest->get("/api/slots?date={$sunday}")['body'], true)['closed'] === true);
+$xmas = (new DateTimeImmutable('first day of this month'))->format('Y') . '-12-25';
+$xmas = $xmas < date('Y-m-d') ? ((int) date('Y') + 1) . '-12-25' : $xmas;
+check('Slots API reports Christmas Day closed', json_decode($guest->get("/api/slots?date={$xmas}")['body'], true)['closed'] === true);
 
 $booking = [
     'service' => 'brakes', 'booking_date' => $date, 'booking_time' => '09:00', 'vehicle_make' => 'Toyota',
     'vehicle_model' => 'Corolla', 'vehicle_year' => '2016', 'plate' => 'gr 1234-16', 'mileage' => '81000',
     'name' => 'Kojo Smoke', 'email' => 'kojo.smoke@example.com', 'phone' => '024 123 4567', 'notes' => 'Squeal <b>test</b>',
+    'accept_terms' => '1',
 ];
 $r = $guest->request('POST', '/book', $booking);
 check('POST without CSRF token is rejected', $r['status'] === 303 && !str_contains($r['location'], 'confirmed'));
@@ -199,7 +230,9 @@ check('Invalid booking redirects back', $r['status'] === 303 && str_contains($r[
 check('…and shows field errors', str_contains($guest->get('/book')['body'], 'Number plate is required.'));
 $r = $guest->post('/book', array_merge($booking, ['booking_date' => $sunday]), '/book');
 $page = $guest->get('/book')['body'];
-check('Booking on a closed day is refused', str_contains($page, 'closed on that day') || str_contains($page, 'Please choose a date'));
+check('Booking on a closed day is refused', str_contains($page, 'closed on Sundays'));
+$r = $guest->post('/book', array_diff_key($booking, ['accept_terms' => 1]), '/book');
+check('Booking without accepting the terms is refused', !str_ends_with($r['location'], '/book/confirmed') && str_contains($guest->get('/book')['body'], 'privacy notice and agree'));
 $r = $guest->post('/book', $booking, '/book');
 check('Valid booking → confirmation', $r['status'] === 303 && str_ends_with($r['location'], '/book/confirmed'), $r['location']);
 $page = $guest->get('/book/confirmed')['body'];
@@ -218,6 +251,8 @@ $email = 'cust-' . bin2hex(random_bytes(3)) . '@example.com';
 $r = $customer->post('/register', ['name' => 'Akua Test', 'email' => $email, 'phone' => '020 555 1234', 'password' => 'short', 'password_confirmation' => 'short'], '/register');
 check('Weak password rejected', str_contains($customer->get('/register')['body'], 'at least 10 characters'));
 $r = $customer->post('/register', ['name' => 'Akua Test', 'email' => $email, 'phone' => '020 555 1234', 'password' => 'correct horse battery', 'password_confirmation' => 'correct horse battery'], '/register');
+check('Registration needs the terms accepted', $r['location'] !== '/account');
+$r = $customer->post('/register', ['name' => 'Akua Test', 'email' => $email, 'phone' => '020 555 1234', 'password' => 'correct horse battery', 'password_confirmation' => 'correct horse battery', 'accept_terms' => '1'], '/register');
 check('Register → /account', $r['status'] === 303 && $r['location'] === '/account');
 check('Dashboard greets customer', str_contains($customer->get('/account')['body'], 'Hello, Akua'));
 $r = $customer->post('/account/vehicles', ['make' => 'Kia', 'model' => 'Rio', 'year' => '2019', 'plate' => 'gw 777-19', 'mileage' => '44800', 'last_service_date' => '', 'notes' => ''], '/account/vehicles/new');
@@ -225,7 +260,7 @@ $dash = $customer->get('/account')['body'];
 check('Vehicle added with maintenance plan', str_contains($dash, 'GW 777-19') && str_contains($dash, 'plan__item'));
 preg_match('#/account/vehicles/(\d+)/edit#', $dash, $vm);
 $vehicleId = $vm[1] ?? '0';
-$r = $customer->post('/book', ['vehicle_id' => $vehicleId, 'service' => 'oil-change', 'booking_date' => $date, 'booking_time' => '10:00', 'name' => 'Akua Test', 'email' => $email, 'phone' => '020 555 1234', 'mileage' => '', 'notes' => ''], '/book');
+$r = $customer->post('/book', ['vehicle_id' => $vehicleId, 'service' => 'oil-change', 'booking_date' => $date, 'booking_time' => '10:00', 'name' => 'Akua Test', 'email' => $email, 'phone' => '020 555 1234', 'mileage' => '', 'notes' => '', 'accept_terms' => '1'], '/book');
 check('Booking with saved vehicle', str_ends_with($r['location'], '/book/confirmed'), $r['location']);
 $dash = $customer->get('/account')['body'];
 check('Upcoming booking listed in garage', str_contains($dash, 'Oil &amp; Filter Change') && str_contains($dash, 'Kia Rio'));
@@ -236,6 +271,10 @@ check('Customer cannot open admin (403)', $customer->get('/admin')['status'] ===
 check('Customer cannot open staff portal (403)', $customer->get('/staff')['status'] === 403);
 $r = $customer->post('/account/vehicles/999999/delete', [], '/account');
 check('Cannot delete someone else\'s vehicle (404)', $r['status'] === 404);
+$export = $customer->get('/account/data/export');
+$exported = json_decode($export['body'], true);
+check('Download my data (JSON)', str_contains($export['headers']['content-type'] ?? '', 'application/json')
+    && ($exported['account']['email'] ?? '') === $email && count($exported['vehicles'] ?? []) === 1 && !str_contains($export['body'], 'password'));
 $r = $customer->post('/logout', [], '/account');
 check('Logout', $r['status'] === 303 && $customer->get('/account')['location'] === '/login');
 
@@ -258,6 +297,15 @@ check('CSV export', str_contains($csv['headers']['content-type'] ?? '', 'text/cs
 check('Customers list', str_contains($admin->get('/admin/customers')['body'], $email));
 $r = $admin->post('/admin/staff', ['name' => 'Tech Smoke', 'email' => 'tech-smoke@example.com', 'phone' => '', 'role' => 'staff', 'password' => 'temporary-pass-123'], '/admin/staff');
 check('Create staff account', str_contains($admin->get('/admin/staff')['body'], 'tech-smoke@example.com'));
+check('Holidays & closures page lists Christmas', str_contains($admin->get('/admin/calendar')['body'], 'Christmas Day'));
+$closeDay = (new DateTimeImmutable($date))->modify('+1 day');
+while ((int) $closeDay->format('N') > 5) {
+    $closeDay = $closeDay->modify('+1 day');
+}
+$closeDay = $closeDay->format('Y-m-d');
+$admin->post('/admin/calendar', ['day' => $closeDay, 'kind' => 'closed', 'reason' => 'Smoke test closure'], '/admin/calendar');
+check('Staff closure blocks booking that day', json_decode($guest->get("/api/slots?date={$closeDay}")['body'], true)['closed'] === true);
+check('Privacy page loads with compliance checklist', str_contains($admin->get('/admin/privacy')['body'], 'Data Protection Commission'));
 
 // ---------------------------------------------------------------- staff
 echo "\nStaff portal\n";
@@ -280,8 +328,41 @@ $r = $guest->post('/contact', ['name' => 'Esi', 'email' => 'esi@example.com', 'p
 check('Contact message sent', str_contains($guest->get('/contact')['body'], 'Your message has been sent'));
 check('Message appears in admin inbox', str_contains($admin->get('/admin/messages')['body'], 'new brake pads'));
 $r = $guest->post('/newsletter', ['newsletter_email' => 'news@example.com'], '/');
-check('Newsletter subscribe', str_contains($guest->get('/')['body'], 'You are subscribed'));
-check('Subscriber CSV', str_contains($admin->get('/admin/subscribers/export')['body'], 'news@example.com'));
+check('Newsletter sign-up asks for confirmation', str_contains($guest->get('/')['body'], 'Click it to confirm'));
+check('Unconfirmed address is not on the list', !str_contains($admin->get('/admin/subscribers/export')['body'], 'news@example.com'));
+if ($server !== null) {
+    $token = subscriberToken($root, $env, 'news@example.com');
+    $r = $guest->get('/newsletter/confirm?token=' . $token);
+    check('Confirmation link subscribes', $r['location'] === '/' && str_contains($guest->get('/')['body'], 'Subscription confirmed'));
+    check('Subscriber CSV has the confirmed address', str_contains($admin->get('/admin/subscribers/export')['body'], 'news@example.com'));
+    check('Unsubscribe page', str_contains($guest->get('/newsletter/unsubscribe?token=' . $token)['body'], 'news@example.com'));
+    $guest->post('/newsletter/unsubscribe', ['token' => $token], '/newsletter/unsubscribe?token=' . $token);
+    check('Unsubscribe removes the address', !str_contains($admin->get('/admin/subscribers/export')['body'], 'news@example.com'));
+}
+check('Bad confirmation link is refused', str_contains((function () use ($guest): string { $guest->get('/newsletter/confirm?token=nope'); return $guest->get('/')['body']; })(), 'not valid'));
+
+// ---------------------------------------------------------------- data protection
+echo "\nData protection\n";
+$r = $guest->post('/privacy/request', ['name' => 'Yaw Request', 'email' => 'yaw@example.com', 'type' => 'access', 'details' => 'Please send my data.'], '/privacy');
+check('Privacy request form → acknowledgement with deadline', str_contains($guest->get('/privacy')['body'], 'We will reply by'));
+$privacyAdmin = $admin->get('/admin/privacy')['body'];
+check('Request listed for admin with its deadline', str_contains($privacyAdmin, 'yaw@example.com'));
+$r = $admin->post('/admin/privacy/export', ['email' => $email], '/admin/privacy');
+check('Admin can export a person\'s data', ($exported = json_decode($r['body'], true)) !== null && ($exported['account']['email'] ?? '') === $email);
+$r = $admin->post('/admin/privacy/erase', ['email' => 'tech-smoke@example.com', 'confirm' => '1'], '/admin/privacy');
+check('Staff accounts cannot be erased', str_contains($admin->get('/admin/privacy?email=tech-smoke%40example.com')['body'], 'cannot be erased'));
+$r = $customer->post('/login', ['email' => $email, 'password' => 'correct horse battery'], '/login');
+$r = $customer->post('/account/delete', ['password' => 'wrong password here'], '/account/settings');
+check('Account deletion needs the password', $customer->get('/account')['status'] === 200);
+$r = $customer->post('/account/delete', ['password' => 'correct horse battery'], '/account/settings');
+check('Customer can delete their account', $r['location'] === '/' && str_contains($customer->get('/')['body'], 'have been deleted'));
+check('…and it is gone', !str_contains($admin->get('/admin/customers')['body'], $email)
+    && ($customer->post('/login', ['email' => $email, 'password' => 'correct horse battery'], '/login')['location'] ?? '') !== '/account');
+$r = $admin->post('/admin/privacy/retention', [], '/admin/privacy');
+check('Retention clean-up runs', str_contains($admin->get('/admin/privacy')['body'], 'Clean-up finished'));
+$audit = $admin->get('/admin/audit')['body'];
+check('Audit log records logins and erasure', str_contains($audit, 'auth.login') && str_contains($audit, 'privacy.erase'));
+check('Guests are sent to sign in for privacy admin', $guest->get('/admin/privacy')['location'] === '/login');
 
 // ---------------------------------------------------------------- server log
 if ($server !== null) {

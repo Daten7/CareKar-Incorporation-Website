@@ -5,6 +5,7 @@
  *  - saved-vehicle autofill   - confirm dialogs (data-confirm)
  *  - dismissible alerts       - show/hide password
  *  - reveal-on-scroll animation (respects reduced motion)
+ *  - contact map loaded only on request (privacy: no third-party request until asked)
  */
 (() => {
     'use strict';
@@ -91,6 +92,21 @@
             const show = input.type === 'password';
             input.type = show ? 'text' : 'password';
             btn.textContent = show ? 'Hide' : 'Show';
+        });
+    });
+
+    /* Contact map: load the OpenStreetMap iframe only when the visitor asks for it */
+    document.querySelectorAll('[data-map]').forEach((box) => {
+        const btn = box.querySelector('[data-map-load]');
+        if (!btn) return;
+        btn.hidden = false;
+        btn.addEventListener('click', () => {
+            const frame = document.createElement('iframe');
+            frame.title = box.dataset.mapTitle || 'Map';
+            frame.loading = 'lazy';
+            frame.referrerPolicy = 'no-referrer';
+            frame.src = box.dataset.mapSrc;
+            box.replaceWith(frame);
         });
     });
 
