@@ -56,13 +56,22 @@ $bbox = sprintf('%F,%F,%F,%F', $lng - 0.012, $lat - 0.008, $lng + 0.012, $lat + 
                 <textarea id="message" name="message" rows="6" minlength="10" maxlength="3000" required<?= invalid_attr('message') ?>><?= e(old('message')) ?></textarea>
                 <?= field_error('message') ?>
             </div>
+            <p class="hint">We use your details only to reply to you and delete messages after <?= e($site['retention']['messages_months']) ?> months. <a href="/privacy">Privacy notice</a>.
+                For a request about your personal data, use the <a href="/privacy#request">privacy request form</a>.</p>
             <button class="btn btn--primary" type="submit">Send message <?= icon('arrow-right') ?></button>
         </form>
     </div>
 
     <div class="container map-wrap">
-        <iframe title="Map showing CareKar Auto Service in Taifa, Accra" loading="lazy" referrerpolicy="no-referrer"
-                src="https://www.openstreetmap.org/export/embed.html?bbox=<?= e(rawurlencode($bbox)) ?>&amp;layer=mapnik&amp;marker=<?= e($lat . ',' . $lng) ?>"></iframe>
-        <a class="map-link" href="https://www.openstreetmap.org/?mlat=<?= e($lat) ?>&amp;mlon=<?= e($lng) ?>#map=16/<?= e($lat) ?>/<?= e($lng) ?>" rel="noopener" target="_blank">Open larger map</a>
+        <?php $mapSrc = 'https://www.openstreetmap.org/export/embed.html?bbox=' . rawurlencode($bbox) . '&layer=mapnik&marker=' . $lat . ',' . $lng; ?>
+        <!-- The map is loaded from openstreetmap.org only when the visitor asks for it, so their IP
+             address isn't sent to a third party just for opening this page. -->
+        <div class="map-placeholder" data-map data-map-src="<?= e($mapSrc) ?>" data-map-title="Map showing <?= e($biz['name']) ?> in <?= e($biz['address']['street']) ?>, <?= e($biz['address']['city']) ?>">
+            <?= icon('map-pin') ?>
+            <p><strong><?= e($biz['address']['street']) ?>, <?= e($biz['address']['city']) ?></strong></p>
+            <p class="hint">The map is provided by OpenStreetMap, which will receive your IP address when it loads.</p>
+            <button class="btn btn--ghost" type="button" data-map-load hidden>Show map</button>
+        </div>
+        <a class="map-link" href="https://www.openstreetmap.org/?mlat=<?= e($lat) ?>&amp;mlon=<?= e($lng) ?>#map=16/<?= e($lat) ?>/<?= e($lng) ?>" rel="noopener" target="_blank">Open the map on openstreetmap.org</a>
     </div>
 </section>

@@ -38,11 +38,26 @@ SEED_DEMO_DATA=false
 ADMIN_NAME="Your Name"
 ADMIN_EMAIL=you@carekar.com.gh
 ADMIN_PASSWORD=<a long unique passphrase>
+
+# Data protection (Act 843 s.27, s.30): shown in the privacy notice
+HOSTING_PROVIDER="Your host's legal name"
+HOSTING_COUNTRY=Ghana              # or wherever the server is
+EMAIL_PROVIDER="Your SMTP provider"
+EMAIL_PROVIDER_COUNTRY=Ireland     # for example
+RETENTION_AUTO=true                # or false + the cron job below
 ```
+
+Also fill in `config/site.php → legal` (DPC registration number and expiry, company number,
+privacy and security emails). See [COMPLIANCE.md](COMPLIANCE.md#what-the-business-must-do-operator-checklist).
 
 **Email:** any SMTP provider works, such as Brevo, Mailgun, Amazon SES, Postmark, Zoho Mail or
 your host's mailbox. Set up **SPF and DKIM** for your domain so confirmations don't land in spam.
-URL-encode special characters in the password (`@` becomes `%40`).
+URL-encode special characters in the password (`@` becomes `%40`). Sign the provider's
+data-processing agreement (Act 843 s.30).
+
+**Hosting in Ghana or abroad?** Both work: the app always uses `APP_TIMEZONE=Africa/Accra`
+for hours, holidays and deadlines. Hosting abroad needs a data-processing agreement with the
+host and, for tax records (Act 915), a backup copy kept in Ghana (see [Backups](#backups)).
 
 ---
 
@@ -68,6 +83,9 @@ URL-encode special characters in the password (`@` becomes `%40`).
        env_file: .env.production
        volumes: [carekar-storage:/var/www/html/storage]
        restart: unless-stopped
+       logging:                       # rotate container logs (30 days of logs at most)
+         driver: local
+         options: { max-size: "10m", max-file: "5" }
      caddy:
        image: caddy:2
        ports: ["80:80", "443:443"]
@@ -88,8 +106,8 @@ URL-encode special characters in the password (`@` becomes `%40`).
 6. **Firewall:** `sudo ufw allow OpenSSH && sudo ufw allow 80 && sudo ufw allow 443 && sudo ufw enable`
 
 **Updating:**
-`git pull && docker compose -f compose.prod.yaml up -d --build`. Migrations run automatically
-on start.
+`git pull && docker compose -f compose.prod.yaml up -d --build`. Migrations and the retention
+clean-up run automatically on start.
 
 ---
 
@@ -106,6 +124,7 @@ on start.
 5. Make `~/carekar/storage` writable (755 or 775).
 6. With SSH: `cd ~/carekar && php bin/migrate.php && php bin/seed.php`. Without SSH, add a
    one-off cron job in cPanel that runs `php /home/USER/carekar/bin/migrate.php`, then remove it.
+   Run `php bin/migrate.php` again after every update (new migrations are applied once).
 7. Turn on **AutoSSL / Let's Encrypt** in cPanel and force HTTPS.
 
 For MySQL, create a database and user in cPanel → MySQL Databases, then set `DB_CONNECTION=mysql`
@@ -156,12 +175,42 @@ Put that in a daily cron job and copy `~/backups` off the server (for example wi
 cloud storage). For MySQL use `mysqldump --single-transaction carekar > carekar-$(date +%F).sql`.
 **Test a restore** now and then.
 
+### Keeping a copy in Ghana
+
+If the server is outside Ghana, copy the daily backup to storage in Ghana too: a computer at the
+workshop (`scp`/`rsync` from a cron job there) or a Ghana-based storage provider. Encrypt it if
+it leaves your control (for example `age` or `gpg`), since it contains personal data. Backups
+are covered by the same retention rules: keep them for weeks, not years.
+
+## Data retention clean-up
+
+Personal data past its retention period (see [COMPLIANCE.md](COMPLIANCE.md#retention-periods))
+is deleted or de-identified by `php bin/retention.php`. It runs:
+
+- when the container starts (Docker),
+- on the first request each day while `RETENTION_AUTO=true`,
+- from *Admin → Privacy → Run clean-up now*.
+
+To schedule it instead, set `RETENTION_AUTO=false` and add a daily cron job:
+
+```cron
+# VPS with Docker
+15 3 * * * cd ~/carekar && docker compose -f compose.prod.yaml exec -T -u www-data app php bin/retention.php
+# cPanel / VPS without Docker
+15 3 * * * php /home/USER/carekar/bin/retention.php
+```
+
+*Admin → Privacy* warns if the clean-up hasn't run in 48 hours.
+
 ## Monitoring & logs
 
 - Point a free uptime monitor (UptimeRobot, Better Stack) at `https://your-domain/health`. It
   returns 503 if the database is unreachable.
 - Logs: `docker compose -f compose.prod.yaml logs app` (JSON lines on stderr), or
-  `storage/logs/app.log` on shared hosting. Look for `"level":"error"` and `Email failed`.
+  `storage/logs/app-YYYY-MM-DD.log` on shared hosting. Look for `"level":"error"` and
+  `Email failed`. Emails are masked and IPs truncated in logs. Dated log files are deleted after
+  30 days by the retention clean-up; Docker logs are rotated by the `logging` options above.
+- *Admin → Privacy → Audit log* records sign-ins, failed sign-ins, exports and erasures.
 
 ## Post-launch checklist
 
@@ -173,3 +222,6 @@ cloud storage). For MySQL use `mysqldump --single-transaction carekar > carekar-
 - [ ] Error pages show no stack traces (`APP_DEBUG=false`)
 - [ ] Submit `https://your-domain/sitemap.xml` to Google Search Console and create a Google Business Profile
 - [ ] Daily backups are running and a restore has been tested
+- [ ] *Admin → Privacy → Compliance checklist* is all green (DPC registration, contact details, providers, HTTPS, email, retention)
+- [ ] `https://your-domain/.well-known/security.txt` shows your security email
+- [ ] The breach response plan in [COMPLIANCE.md](COMPLIANCE.md#breach-response-plan) has names and phone numbers filled in

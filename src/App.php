@@ -8,14 +8,21 @@ use CareKar\Http\Request;
 use CareKar\Http\Response;
 use CareKar\Http\Router;
 use CareKar\Http\Session;
+use CareKar\Repositories\AuditLogRepository;
 use CareKar\Repositories\BookingRepository;
+use CareKar\Repositories\CalendarRepository;
 use CareKar\Repositories\MessageRepository;
+use CareKar\Repositories\PrivacyRequestRepository;
 use CareKar\Repositories\TimeEntryRepository;
 use CareKar\Repositories\UserRepository;
 use CareKar\Repositories\VehicleRepository;
 use CareKar\Services\Auth;
 use CareKar\Services\BookingService;
+use CareKar\Services\ComplianceChecker;
+use CareKar\Services\HolidayCalendar;
 use CareKar\Services\MaintenancePlanner;
+use CareKar\Services\PrivacyService;
+use CareKar\Services\RetentionService;
 use CareKar\Support\Logger;
 use CareKar\Support\Mailer;
 use CareKar\Support\Throttle;
@@ -170,7 +177,77 @@ final class App
             (array) $this->config->get('site'),
             (int) $this->config->get('booking.capacity'),
             (int) $this->config->get('booking.days_ahead'),
+            $this->holidays(),
         ));
+    }
+
+    public function holidays(): HolidayCalendar
+    {
+        return $this->shared(HolidayCalendar::class, fn () => new HolidayCalendar(
+            (array) $this->config->get('site.holidays', []),
+            $this->calendarOverrides(),
+        ));
+    }
+
+    public function calendarOverrides(): CalendarRepository
+    {
+        return $this->shared(CalendarRepository::class, fn () => new CalendarRepository($this->db()));
+    }
+
+    public function auditLog(): AuditLogRepository
+    {
+        return $this->shared(AuditLogRepository::class, fn () => new AuditLogRepository($this->db()));
+    }
+
+    public function privacyRequests(): PrivacyRequestRepository
+    {
+        return $this->shared(PrivacyRequestRepository::class, fn () => new PrivacyRequestRepository($this->db()));
+    }
+
+    public function privacy(): PrivacyService
+    {
+        return $this->shared(PrivacyService::class, fn () => new PrivacyService(
+            $this->db(), $this->users(), $this->vehicles(), $this->bookings(), $this->messages(),
+            $this->timeEntries(), $this->privacyRequests(), (array) $this->config->get('site'),
+        ));
+    }
+
+    public function retention(): RetentionService
+    {
+        return $this->shared(RetentionService::class, fn () => new RetentionService(
+            $this->db(),
+            (array) $this->config->get('site.retention', []),
+            $this->bookings(), $this->messages(), $this->users(), $this->timeEntries(),
+            $this->auditLog(), $this->privacyRequests(), $this->privacy(),
+            $this->config->path('storage/logs'),
+            $this->config->path('storage/retention.json'),
+        ));
+    }
+
+    public function compliance(): ComplianceChecker
+    {
+        return $this->shared(ComplianceChecker::class, fn () => new ComplianceChecker($this->config, $this->privacyRequests(), $this->retention()));
+    }
+
+    /**
+     * Record a security- or privacy-relevant action in the audit log, with the signed-in user
+     * and (truncated) IP address of the current request.
+     *
+     * @param array<string, mixed> $details
+     */
+    public function audit(string $action, ?string $subject = null, array $details = [], ?int $userId = null): void
+    {
+        try {
+            $this->auditLog()->record(
+                $action,
+                $userId ?? $this->auth()->id(),
+                $subject,
+                $details,
+                $this->request?->ip((bool) $this->config->get('app.trust_proxy')),
+            );
+        } catch (Throwable $e) {
+            $this->logger()->error('Audit log write failed', ['action' => $action, 'error' => $e->getMessage()]);
+        }
     }
 
     public function planner(): MaintenancePlanner
@@ -217,6 +294,7 @@ final class App
         $request->params = $match['params'];
         if (!in_array('stateless', $match['middleware'], true)) {
             $this->startSession($request);
+            $this->runDailyRetention();
         }
 
         $blocked = $this->runMiddleware($request, $match['middleware']);
@@ -230,6 +308,22 @@ final class App
         }
 
         return $response;
+    }
+
+    /** Personal-data clean-up, at most once a day, so it works without cron (shared hosting). */
+    private function runDailyRetention(): void
+    {
+        if (PHP_SAPI === 'cli' || !$this->config->get('privacy.auto_retention', true)) {
+            return;
+        }
+        try {
+            $counts = $this->retention()->runIfDue();
+            if ($counts !== null) {
+                $this->logger()->info('Retention clean-up ran', array_filter($counts));
+            }
+        } catch (Throwable $e) {
+            $this->logger()->error('Retention clean-up failed', ['error' => $e->getMessage()]);
+        }
     }
 
     private function startSession(Request $request): void

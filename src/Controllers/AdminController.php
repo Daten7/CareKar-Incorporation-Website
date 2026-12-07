@@ -34,6 +34,8 @@ final class AdminController extends Controller
             'clockedIn' => $this->app->timeEntries()->clockedIn(),
             'popular' => $bookings->popularServices($monthStart, now()->modify('last day of this month')->format('Y-m-d')),
             'booking' => $this->app->booking(),
+            'privacyCounts' => $this->app->privacyRequests()->counts(),
+            'complianceIssues' => $this->app->compliance()->issueCount(),
         ]);
     }
 
@@ -117,6 +119,11 @@ final class AdminController extends Controller
             ]);
         }
 
+        $this->app->audit('booking.updated', (string) $updated['reference'], array_filter([
+            'status' => $updated['status'] !== $booking['status'] ? "{$booking['status']} → {$updated['status']}" : null,
+            'moved' => $updated['booking_date'] !== $booking['booking_date'] || $updated['booking_time'] !== $booking['booking_time'] ? true : null,
+            'notified' => $notified ?: null,
+        ]));
         $this->flash('success', "Booking {$updated['reference']} saved." . ($notified ? ' Customer notified by email.' : ''));
 
         return $this->redirect("/admin/bookings/{$id}");
@@ -134,6 +141,8 @@ final class AdminController extends Controller
                 $b['technician_name'], $b['notes'], $b['work_notes'], $b['created_at'],
             ];
         }
+
+        $this->app->audit('export.bookings', null, ['rows' => count($rows) - 1]);
 
         return $this->csv('bookings-' . now()->format('Y-m-d') . '.csv', $rows);
     }
@@ -195,6 +204,7 @@ final class AdminController extends Controller
 
         $this->app->users()->create($data['name'], $data['email'], $data['phone'], Auth::hash($data['password']), $data['role']);
         $this->app->logger()->info('Staff account created', ['by' => $this->userId(), 'role' => $data['role']]);
+        $this->app->audit('staff.created', $data['name'], ['role' => $data['role']]);
         $this->flash('success', "{$data['name']} can now sign in. Ask them to change the temporary password.");
 
         return $this->redirect('/admin/staff');
@@ -214,6 +224,7 @@ final class AdminController extends Controller
         }
         $active = !(int) $user['is_active'];
         $this->app->users()->setActive($id, $active);
+        $this->app->audit($active ? 'staff.reactivated' : 'staff.deactivated', (string) $user['name']);
         if (!$active) {
             $this->app->timeEntries()->clockOut($id);
         }
@@ -248,6 +259,8 @@ final class AdminController extends Controller
                 $rows[] = [$e['name'], $e['clock_in'], $e['clock_out'] ?? 'still clocked in', number_format($e['minutes'] / 60, 2)];
             }
 
+            $this->app->audit('export.timesheets', "{$from} to {$to}", ['rows' => count($rows) - 1]);
+
             return $this->csv("timesheets-{$from}-to-{$to}.csv", $rows);
         }
 
@@ -259,10 +272,14 @@ final class AdminController extends Controller
 
     public function exportSubscribers(Request $request): Response
     {
-        $rows = [['Email', 'Subscribed']];
+        // Confirmed (double opt-in) subscribers only, with the evidence of consent and a
+        // personal unsubscribe link to put in every newsletter (Act 843 s.40; Act 772 s.50).
+        $base = $this->app->config->get('app.url');
+        $rows = [['Email', 'Consent confirmed', 'Signed up via', 'Unsubscribe link']];
         foreach ($this->app->messages()->subscribers() as $s) {
-            $rows[] = [$s['email'], $s['created_at']];
+            $rows[] = [$s['email'], $s['confirmed_at'], $s['consent_source'], "{$base}/newsletter/unsubscribe?token={$s['token']}"];
         }
+        $this->app->audit('export.subscribers', null, ['rows' => count($rows) - 1]);
 
         return $this->csv('subscribers-' . now()->format('Y-m-d') . '.csv', $rows);
     }

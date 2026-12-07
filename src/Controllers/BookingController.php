@@ -24,6 +24,7 @@ final class BookingController extends Controller
             'minDate' => $service->earliestDate()->format('Y-m-d'),
             'maxDate' => $service->latestDate()->format('Y-m-d'),
             'times' => $service->allSlotTimes(),
+            'closures' => $service->upcomingClosures(),
         ]);
     }
 
@@ -42,7 +43,7 @@ final class BookingController extends Controller
         $userId = ($user && $user['role'] === 'customer') ? (int) $user['id'] : null;
         $input = $request->only([
             'name', 'email', 'phone', 'vehicle_id', 'vehicle_make', 'vehicle_model', 'vehicle_year', 'plate',
-            'mileage', 'service', 'booking_date', 'booking_time', 'notes',
+            'mileage', 'service', 'booking_date', 'booking_time', 'notes', 'accept_terms',
         ]);
 
         $result = $this->app->booking()->validate($input, $userId);

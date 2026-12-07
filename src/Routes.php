@@ -8,8 +8,10 @@ use CareKar\Controllers\AccountController;
 use CareKar\Controllers\AdminController;
 use CareKar\Controllers\AuthController;
 use CareKar\Controllers\BookingController;
+use CareKar\Controllers\CalendarController;
 use CareKar\Controllers\ContactController;
 use CareKar\Controllers\PageController;
+use CareKar\Controllers\PrivacyController;
 use CareKar\Controllers\StaffController;
 use CareKar\Http\Router;
 
@@ -25,6 +27,8 @@ final class Routes
         $account = new AccountController($app);
         $staff = new StaffController($app);
         $admin = new AdminController($app);
+        $calendar = new CalendarController($app);
+        $privacy = new PrivacyController($app);
 
         // Public site
         $r->get('/', $pages->home(...));
@@ -32,9 +36,14 @@ final class Routes
         $r->get('/about', $pages->about(...));
         $r->get('/maintenance', $pages->maintenance(...));
         $r->get('/privacy', $pages->privacy(...));
+        $r->post('/privacy/request', $contact->privacyRequest(...));
+        $r->get('/terms', $pages->terms(...));
         $r->get('/contact', $contact->show(...));
         $r->post('/contact', $contact->store(...));
         $r->post('/newsletter', $contact->subscribe(...));
+        $r->get('/newsletter/confirm', $contact->confirmSubscription(...));
+        $r->get('/newsletter/unsubscribe', $contact->showUnsubscribe(...));
+        $r->post('/newsletter/unsubscribe', $contact->unsubscribe(...));
 
         // Booking
         $r->get('/book', $booking->show(...));
@@ -60,6 +69,8 @@ final class Routes
         $r->get('/account/settings', $account->settings(...), ['auth']);
         $r->post('/account/settings/profile', $account->updateProfile(...), ['auth']);
         $r->post('/account/settings/password', $account->updatePassword(...), ['auth']);
+        $r->get('/account/data/export', $account->exportData(...), ['auth']);
+        $r->post('/account/delete', $account->deleteAccount(...), ['role:customer']);
 
         // Staff portal
         $r->get('/staff', $staff->dashboard(...), ['role:staff,admin']);
@@ -81,10 +92,21 @@ final class Routes
         $r->post('/admin/staff/{id}/toggle', $admin->toggleStaff(...), ['role:admin']);
         $r->get('/admin/timesheets', $admin->timesheets(...), ['role:admin']);
         $r->get('/admin/subscribers/export', $admin->exportSubscribers(...), ['role:admin']);
+        $r->get('/admin/calendar', $calendar->index(...), ['role:admin']);
+        $r->post('/admin/calendar', $calendar->store(...), ['role:admin']);
+        $r->post('/admin/calendar/{id}/delete', $calendar->delete(...), ['role:admin']);
+        $r->get('/admin/privacy', $privacy->index(...), ['role:admin']);
+        $r->post('/admin/privacy/requests', $privacy->storeRequest(...), ['role:admin']);
+        $r->post('/admin/privacy/requests/{id}', $privacy->closeRequest(...), ['role:admin']);
+        $r->post('/admin/privacy/export', $privacy->export(...), ['role:admin']);
+        $r->post('/admin/privacy/erase', $privacy->erase(...), ['role:admin']);
+        $r->post('/admin/privacy/retention', $privacy->runRetention(...), ['role:admin']);
+        $r->get('/admin/audit', $privacy->audit(...), ['role:admin']);
 
         // Machine-readable endpoints
         $r->get('/health', $pages->health(...), ['stateless']);
         $r->get('/robots.txt', $pages->robots(...), ['stateless']);
         $r->get('/sitemap.xml', $pages->sitemap(...), ['stateless']);
+        $r->get('/.well-known/security.txt', $pages->securityTxt(...), ['stateless']);
     }
 }

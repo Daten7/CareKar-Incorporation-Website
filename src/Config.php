@@ -55,6 +55,16 @@ final class Config
                 'channel' => $env('LOG_CHANNEL', 'file'),
                 'level' => $env('LOG_LEVEL', 'info'),
             ],
+            // Where this deployment stores and sends personal data. Shown in the privacy notice
+            // (Act 843 s.27(2)(g) recipients; s.30 processors, including those outside Ghana).
+            'privacy' => [
+                'hosting_provider' => (string) $env('HOSTING_PROVIDER', ''),
+                'hosting_country' => (string) $env('HOSTING_COUNTRY', ''),
+                'email_provider' => (string) $env('EMAIL_PROVIDER', ''),
+                'email_country' => (string) $env('EMAIL_PROVIDER_COUNTRY', ''),
+                // Run the daily retention clean-up automatically on the first request each day.
+                'auto_retention' => self::bool($env('RETENTION_AUTO', true)),
+            ],
             'site' => require $root . '/config/site.php',
         ];
 

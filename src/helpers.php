@@ -138,3 +138,39 @@ function km(int|string|null $value): string
 {
     return $value === null || $value === '' ? '-' : number_format((int) $value) . ' km';
 }
+
+/** "09:00" → "9:00" */
+function fmt_hour(string $hhmm): string
+{
+    return ltrim(substr($hhmm, 0, 2), '0') . substr($hhmm, 2);
+}
+
+/**
+ * Opening hours as one line, grouping consecutive days with the same hours:
+ * "Mon–Fri 9:00–17:00 · Sat 9:00–13:00". Built from config/site.php → hours, so it never goes
+ * out of date.
+ *
+ * @param array<int, array{0: string, 1: string}|null> $hours
+ */
+function hours_summary(array $hours, string $separator = ' · '): string
+{
+    $names = [1 => 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    $groups = [];
+    foreach ($names as $day => $name) {
+        $h = $hours[$day] ?? null;
+        $last = $groups === [] ? null : $groups[array_key_last($groups)];
+        if ($h !== null && $last !== null && $last['hours'] === $h && $last['to'] === $day - 1) {
+            $groups[array_key_last($groups)]['to'] = $day;
+            continue;
+        }
+        if ($h !== null) {
+            $groups[] = ['from' => $day, 'to' => $day, 'hours' => $h];
+        }
+    }
+
+    return implode($separator, array_map(
+        static fn (array $g): string => $names[$g['from']] . ($g['to'] !== $g['from'] ? '–' . $names[$g['to']] : '')
+            . ' ' . fmt_hour($g['hours'][0]) . '–' . fmt_hour($g['hours'][1]),
+        $groups,
+    ));
+}

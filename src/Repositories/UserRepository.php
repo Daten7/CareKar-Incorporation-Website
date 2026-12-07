@@ -30,13 +30,13 @@ final class UserRepository
         return $stmt->fetch() ?: null;
     }
 
-    public function create(string $name, string $email, ?string $phone, string $passwordHash, string $role = 'customer'): int
+    public function create(string $name, string $email, ?string $phone, string $passwordHash, string $role = 'customer', ?string $termsAcceptedAt = null): int
     {
         $now = now_string();
         $this->db->prepare(
-            'INSERT INTO users (name, email, phone, password_hash, role, is_active, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, 1, ?, ?)'
-        )->execute([$name, strtolower(trim($email)), $phone ?: null, $passwordHash, $role, $now, $now]);
+            'INSERT INTO users (name, email, phone, password_hash, role, is_active, terms_accepted_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)'
+        )->execute([$name, strtolower(trim($email)), $phone ?: null, $passwordHash, $role, $termsAcceptedAt, $now, $now]);
 
         return (int) $this->db->lastInsertId();
     }
@@ -95,5 +95,33 @@ final class UserRepository
         $stmt->execute([$role]);
 
         return (int) $stmt->fetchColumn();
+    }
+
+    public function touchLogin(int $id): void
+    {
+        $this->db->prepare('UPDATE users SET last_login_at = ? WHERE id = ?')->execute([now_string(), $id]);
+    }
+
+    public function delete(int $id): void
+    {
+        $this->db->prepare('DELETE FROM users WHERE id = ?')->execute([$id]);
+    }
+
+    /**
+     * Customer accounts with no sign-in (or, if never signed in, no creation) since $before and
+     * no booking dated on or after $before.
+     *
+     * @return list<int>
+     */
+    public function inactiveCustomerIds(string $before): array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT u.id FROM users u
+             WHERE u.role = 'customer' AND COALESCE(u.last_login_at, u.created_at) < ?
+               AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.user_id = u.id AND b.booking_date >= ?)"
+        );
+        $stmt->execute([$before, substr($before, 0, 10)]);
+
+        return array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
     }
 }

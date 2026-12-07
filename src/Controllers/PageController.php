@@ -27,7 +27,32 @@ final class PageController extends Controller
 
     public function privacy(Request $request): Response
     {
-        return $this->view('pages/privacy');
+        return $this->view('pages/privacy', [
+            'deployment' => (array) $this->app->config->get('privacy', []),
+            'requestTypes' => \CareKar\Repositories\PrivacyRequestRepository::TYPES,
+        ]);
+    }
+
+    public function terms(Request $request): Response
+    {
+        return $this->view('pages/terms');
+    }
+
+    /**
+     * /.well-known/security.txt (RFC 9116): how to report a security vulnerability. Expires is
+     * kept a year ahead automatically.
+     */
+    public function securityTxt(Request $request): Response
+    {
+        $url = $this->app->config->get('app.url');
+        $email = (string) $this->app->config->get('site.legal.security_email', $this->app->config->get('site.business.email'));
+        $body = "Contact: mailto:{$email}\n"
+            . 'Expires: ' . now()->modify('+1 year')->setTime(0, 0)->format('Y-m-d\\TH:i:s\\Z') . "\n"
+            . "Preferred-Languages: en\n"
+            . "Canonical: {$url}/.well-known/security.txt\n"
+            . "Policy: {$url}/privacy#security\n";
+
+        return Response::text($body)->withHeader('Cache-Control', 'public, max-age=86400');
     }
 
     /** Maintenance planner: works as a plain GET form, no JavaScript required. */
@@ -70,7 +95,7 @@ final class PageController extends Controller
     public function sitemap(Request $request): Response
     {
         $url = $this->app->config->get('app.url');
-        $paths = ['/', '/services', '/book', '/maintenance', '/about', '/contact', '/privacy'];
+        $paths = ['/', '/services', '/book', '/maintenance', '/about', '/contact', '/privacy', '/terms'];
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
         foreach ($paths as $path) {
             $xml .= '  <url><loc>' . htmlspecialchars($url . $path, ENT_XML1) . "</loc></url>\n";

@@ -21,7 +21,7 @@ final class BookingRepository
     {
         $now = now_string();
         $columns = ['reference', 'user_id', 'vehicle_id', 'name', 'email', 'phone', 'vehicle_make', 'vehicle_model',
-            'vehicle_year', 'plate', 'mileage', 'service', 'booking_date', 'booking_time', 'notes', 'status'];
+            'vehicle_year', 'plate', 'mileage', 'service', 'booking_date', 'booking_time', 'notes', 'status', 'terms_accepted_at'];
         $values = array_map(static fn (string $c): mixed => $data[$c] ?? null, $columns);
         $values[] = $now;
         $values[] = $now;
@@ -223,5 +223,83 @@ final class BookingRepository
         }
 
         return $out;
+    }
+
+    // ------------------------------------------------------------ data protection
+
+    /**
+     * Every booking belonging to a person: made from their account or with their email address.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function forPerson(?int $userId, string $email): array
+    {
+        $stmt = $this->db->prepare(
+            'SELECT b.*, t.name AS technician_name FROM bookings b LEFT JOIN users t ON t.id = b.technician_id
+             WHERE (b.user_id = ? OR LOWER(b.email) = LOWER(?)) AND b.anonymised_at IS NULL
+             ORDER BY b.booking_date DESC, b.booking_time DESC'
+        );
+        $stmt->execute([$userId ?? 0, trim($email)]);
+
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Remove the personal details from bookings while keeping the job record (date, service,
+     * make/model) for the workshop's books and statistics (Act 843 s.24(5): "de-identify").
+     *
+     * @param list<int> $ids
+     * @return int bookings anonymised
+     */
+    public function anonymise(array $ids): int
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids === []) {
+            return 0;
+        }
+        $in = implode(', ', array_fill(0, count($ids), '?'));
+        $now = now_string();
+        $stmt = $this->db->prepare(
+            "UPDATE bookings SET name = 'Removed', email = '', phone = '', plate = '', notes = NULL, work_notes = NULL,
+                    user_id = NULL, vehicle_id = NULL, anonymised_at = ?, updated_at = ?
+             WHERE id IN ({$in}) AND anonymised_at IS NULL"
+        );
+        $stmt->execute([$now, $now, ...$ids]);
+
+        return $stmt->rowCount();
+    }
+
+    /**
+     * Bookings whose retention period is over: completed jobs dated before $completedBefore,
+     * and every other booking (cancelled, no-show) dated before $otherBefore. Empty string = rule off.
+     *
+     * @return list<int>
+     */
+    public function expiredIds(string $completedBefore, string $otherBefore): array
+    {
+        $ids = [];
+        if ($completedBefore !== '') {
+            $stmt = $this->db->prepare("SELECT id FROM bookings WHERE anonymised_at IS NULL AND status = 'completed' AND booking_date < ?");
+            $stmt->execute([$completedBefore]);
+            $ids = array_merge($ids, $stmt->fetchAll(\PDO::FETCH_COLUMN));
+        }
+        if ($otherBefore !== '') {
+            $stmt = $this->db->prepare("SELECT id FROM bookings WHERE anonymised_at IS NULL AND status <> 'completed' AND booking_date < ?");
+            $stmt->execute([$otherBefore]);
+            $ids = array_merge($ids, $stmt->fetchAll(\PDO::FETCH_COLUMN));
+        }
+
+        return array_map('intval', $ids);
+    }
+
+    /** Active bookings on a date (to warn staff before they close that day). @return list<array<string, mixed>> */
+    public function activeOnDate(string $date): array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT * FROM bookings WHERE booking_date = ? AND status IN ('pending', 'confirmed', 'in_progress') ORDER BY booking_time"
+        );
+        $stmt->execute([$date]);
+
+        return $stmt->fetchAll();
     }
 }

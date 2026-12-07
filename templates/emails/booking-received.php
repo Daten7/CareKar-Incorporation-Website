@@ -18,3 +18,8 @@ Need to change something? Reply to this email, call <?= $site['business']['phone
 See you soon,
 The <?= $site['business']['short_name'] ?> team
 <?= $site['business']['address']['street'] ?>, <?= $site['business']['address']['city'] ?>
+
+
+--
+We use your details only to handle this booking and keep a record of the work. Privacy notice and your rights: <?= app()->config->get('app.url') ?>/privacy
+<?= $site['legal']['entity'] ?>, trading as <?= $site['business']['name'] ?>

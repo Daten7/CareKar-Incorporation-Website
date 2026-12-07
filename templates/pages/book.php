@@ -4,6 +4,7 @@
  * @var list<array> $vehicles
  * @var array|null $user
  * @var list<string> $times
+ * @var list<array{date: string, name: string}> $closures
  */
 $title = 'Book a service';
 $description = 'Book car servicing or repairs at CareKar in Accra. Choose your service, date and time online and get instant confirmation.';
@@ -56,7 +57,17 @@ $vehicleValue = old('vehicle_id', $selectedVehicle);
                         <?= field_error('booking_time') ?>
                     </div>
                 </div>
-                <p class="hint" data-slot-status aria-live="polite">Open Mon–Fri 8:00–18:00 and Sat 9:00–14:00. Pick a date to see available times.</p>
+                <p class="hint" data-slot-status aria-live="polite">Open <?= e(hours_summary($site['hours'], ' and ')) ?>; the last booking starts <?= e((int) ($site['last_slot_before_close'] / 60)) ?> hours before closing. Pick a date to see available times.</p>
+                <?php if ($closures !== []): ?>
+                    <div class="closures">
+                        <p class="closures__title"><?= icon('calendar') ?> Closed for public holidays</p>
+                        <ul>
+                            <?php foreach ($closures as $c): ?>
+                                <li><strong><?= e(fmt_date($c['date'], 'D j M')) ?></strong> <?= e($c['name']) ?></li>
+                            <?php endforeach; ?>
+                        </ul>
+                    </div>
+                <?php endif; ?>
             </fieldset>
 
             <fieldset>
@@ -134,8 +145,19 @@ $vehicleValue = old('vehicle_id', $selectedVehicle);
                 </div>
             </fieldset>
 
+            <div class="collection-notice">
+                <p><strong>How we use your details:</strong> <?= e($site['legal']['entity']) ?> uses them only to carry out this booking, contact you about your car and keep a record of the work.
+                    Fields not marked “optional” are needed to take the booking. Your details are seen by our staff and the providers that host our website and send our emails; we never sell them.
+                    You can see, correct or delete your data at any time. Read our <a href="/privacy">privacy notice</a> and <a href="/terms">booking terms</a>.</p>
+                <label class="checkbox checkbox--consent">
+                    <input type="checkbox" name="accept_terms" value="1" required <?= old('accept_terms') === '1' ? 'checked' : '' ?><?= invalid_attr('accept_terms') ?>>
+                    <span>I have read the privacy notice and agree to the booking terms. I am 18 or older, or I have my parent’s or guardian’s permission.</span>
+                </label>
+                <?= field_error('accept_terms') ?>
+            </div>
+
             <button class="btn btn--primary btn--lg btn--block" type="submit">Confirm booking <?= icon('arrow-right') ?></button>
-            <p class="hint center">By booking you agree to our <a href="/privacy">privacy notice</a>. No payment is taken online.</p>
+            <p class="hint center">No payment is taken online.</p>
         </form>
 
         <aside class="booking-aside">

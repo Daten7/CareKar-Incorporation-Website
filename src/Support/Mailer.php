@@ -12,7 +12,7 @@ use Throwable;
 
 /**
  * Sends plain-text emails rendered from templates/emails/*.php.
- *  - MAILER_DSN=log://default   writes emails to storage/logs/mail.log (default for local use)
+ *  - MAILER_DSN=log://default   writes emails to storage/logs/mail-YYYY-MM-DD.log (default for local use)
  *  - MAILER_DSN=smtp://...      any Symfony Mailer DSN (Mailpit, SMTP provider, etc.)
  * Mail failures are logged and never break the user's request.
  */
@@ -45,8 +45,9 @@ final class Mailer
 
             if (str_starts_with($this->dsn, 'log:')) {
                 $entry = sprintf("=== %s ===\nTo: %s\nSubject: %s\n\n%s\n\n", date('c'), $to, $subject, $body);
-                @mkdir(dirname($this->logFile), 0775, true);
-                file_put_contents($this->logFile, $entry, FILE_APPEND | LOCK_EX);
+                $file = Logger::dated($this->logFile);
+                @mkdir(dirname($file), 0775, true);
+                file_put_contents($file, $entry, FILE_APPEND | LOCK_EX);
 
                 return true;
             }

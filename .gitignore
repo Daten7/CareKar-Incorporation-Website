@@ -13,6 +13,8 @@
 !/storage/logs/.gitkeep
 /storage/sessions/*
 !/storage/sessions/.gitkeep
+/storage/retention.json
+/storage/retention.json.lock
 
 # Tooling
 /.phpunit.cache/

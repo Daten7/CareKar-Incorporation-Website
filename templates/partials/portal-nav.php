@@ -4,7 +4,8 @@ $portal = true;
 $role = current_user()['role'] ?? 'customer';
 $links = match ($role) {
     'admin' => ['/admin' => ['grid', 'Overview'], '/admin/bookings' => ['calendar', 'Bookings'], '/admin/messages' => ['inbox', 'Messages'],
-        '/admin/customers' => ['users', 'Customers'], '/admin/staff' => ['wrench', 'Staff'], '/admin/timesheets' => ['clock', 'Timesheets'], '/staff' => ['clipboard', 'Job board']],
+        '/admin/customers' => ['users', 'Customers'], '/admin/staff' => ['wrench', 'Staff'], '/admin/timesheets' => ['clock', 'Timesheets'],
+        '/admin/calendar' => ['calendar-x', 'Calendar'], '/admin/privacy' => ['shield', 'Privacy'], '/staff' => ['clipboard', 'Job board']],
     'staff' => ['/staff' => ['clipboard', 'Job board'], '/account/settings' => ['settings', 'Settings']],
     default => ['/account' => ['car', 'My garage'], '/book' => ['calendar', 'Book a service'], '/account/settings' => ['settings', 'Settings']],
 };

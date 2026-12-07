@@ -33,6 +33,7 @@ abstract class TestCase extends BaseTestCase
             'session' => ['secure' => 'false', 'lifetime' => 120],
             'booking' => ['capacity' => 2, 'days_ahead' => 30],
             'log' => ['channel' => 'null', 'level' => 'debug'],
+            'privacy' => ['hosting_provider' => '', 'hosting_country' => '', 'email_provider' => '', 'email_country' => '', 'auto_retention' => false],
             'site' => require $root . '/config/site.php',
         ]);
 
@@ -53,7 +54,7 @@ abstract class TestCase extends BaseTestCase
             'name' => 'Kofi Test', 'email' => 'Kofi@Example.com', 'phone' => '024 123 4567',
             'vehicle_make' => 'Toyota', 'vehicle_model' => 'Corolla', 'vehicle_year' => '2018', 'plate' => 'gr 1234-18',
             'mileage' => '60000', 'service' => 'brakes', 'booking_date' => '2026-06-11', 'booking_time' => '09:00', 'notes' => '',
-            'vehicle_id' => '',
+            'vehicle_id' => '', 'accept_terms' => '1',
         ], $overrides);
     }
 }

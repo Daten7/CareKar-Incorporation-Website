@@ -3,6 +3,7 @@
  * @var array<string,int> $counts @var int $todayCount @var list<array> $today @var list<array> $upcoming
  * @var int $unread @var int $customers @var int $subscribers @var list<array> $clockedIn @var array<string,int> $popular
  * @var CareKar\Services\BookingService $booking
+ * @var array{open: int, overdue: int, due_soon: int} $privacyCounts @var int $complianceIssues
  */
 $title = 'Admin overview';
 $noindex = true;
@@ -18,6 +19,18 @@ $maxPopular = max([1, ...array_values($popular)]);
             </div>
             <a class="btn btn--ghost" href="/admin/bookings/export"><?= icon('download') ?> Export bookings</a>
         </div>
+
+        <?php if ($privacyCounts['overdue'] > 0 || $privacyCounts['due_soon'] > 0 || $complianceIssues > 0): ?>
+            <div class="alert alert--info" role="status">
+                <?= icon('shield') ?>
+                <p>
+                    <?php if ($privacyCounts['overdue'] > 0): ?><?= e($privacyCounts['overdue']) ?> privacy request(s) are past their legal deadline. <?php endif; ?>
+                    <?php if ($privacyCounts['due_soon'] > 0): ?><?= e($privacyCounts['due_soon']) ?> privacy request(s) are due within 7 days. <?php endif; ?>
+                    <?php if ($complianceIssues > 0): ?><?= e($complianceIssues) ?> compliance item(s) need attention. <?php endif; ?>
+                    <a href="/admin/privacy">Open Privacy</a>
+                </p>
+            </div>
+        <?php endif; ?>
 
         <div class="kpis">
             <a class="kpi" href="/admin/bookings?from=<?= e(now()->format('Y-m-d')) ?>&amp;to=<?= e(now()->format('Y-m-d')) ?>"><span>Today’s bookings</span><strong><?= e($todayCount) ?></strong></a>

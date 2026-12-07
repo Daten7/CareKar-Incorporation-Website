@@ -14,22 +14,43 @@
         "phpunit/phpunit": "^13.5"
     },
     "autoload": {
-        "psr-4": { "CareKar\\": "src/" },
-        "files": ["src/helpers.php"]
+        "psr-4": {
+            "CareKar\\": "src/"
+        },
+        "files": [
+            "src/helpers.php"
+        ]
     },
     "autoload-dev": {
-        "psr-4": { "CareKar\\Tests\\": "tests/" }
+        "psr-4": {
+            "CareKar\\Tests\\": "tests/"
+        }
     },
     "scripts": {
-        "setup": ["@php -r \"file_exists('.env') || copy('.env.example', '.env');\"", "@php bin/migrate.php", "@php bin/seed.php"],
+        "setup": [
+            "@php -r \"file_exists('.env') || copy('.env.example', '.env');\"",
+            "@php bin/migrate.php",
+            "@php bin/seed.php"
+        ],
         "migrate": "@php bin/migrate.php",
         "seed": "@php bin/seed.php",
-        "start": ["Composer\\Config::disableProcessTimeout", "@php -S 127.0.0.1:8000 -t public public/index.php"],
-        "start:lan": ["Composer\\Config::disableProcessTimeout", "@php -S 0.0.0.0:8000 -t public public/index.php"],
+        "retention": "@php bin/retention.php",
+        "start": [
+            "Composer\\Config::disableProcessTimeout",
+            "@php -S 127.0.0.1:8000 -t public public/index.php"
+        ],
+        "start:lan": [
+            "Composer\\Config::disableProcessTimeout",
+            "@php -S 0.0.0.0:8000 -t public public/index.php"
+        ],
         "lint": "@php bin/lint.php",
         "test": "@php vendor/bin/phpunit",
         "smoke": "@php bin/smoke-test.php",
-        "check": ["@lint", "@test", "@smoke"]
+        "check": [
+            "@lint",
+            "@test",
+            "@smoke"
+        ]
     },
     "config": {
         "sort-packages": true,

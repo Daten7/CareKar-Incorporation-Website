@@ -71,4 +71,22 @@ final class TimeEntryRepository
 
         return max(0, intdiv($out->getTimestamp() - $in->getTimestamp(), 60));
     }
+
+    /** @return list<array<string, mixed>> */
+    public function forUser(int $userId): array
+    {
+        $stmt = $this->db->prepare('SELECT clock_in, clock_out FROM time_entries WHERE user_id = ? ORDER BY clock_in DESC');
+        $stmt->execute([$userId]);
+
+        return $stmt->fetchAll();
+    }
+
+    /** @return int entries deleted */
+    public function purgeBefore(string $datetime): int
+    {
+        $stmt = $this->db->prepare('DELETE FROM time_entries WHERE clock_in < ? AND clock_out IS NOT NULL');
+        $stmt->execute([$datetime]);
+
+        return $stmt->rowCount();
+    }
 }
